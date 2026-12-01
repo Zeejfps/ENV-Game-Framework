@@ -45,7 +45,12 @@ internal static class NativeFontLibraries
             foreach (var file in LibraryFiles)
             {
                 var path = FindNativeFile(file);
-                if (path == null) continue;
+                if (path == null)
+                {
+                    // Not isolated, so the first text shaped after a web view starts can crash: say so.
+                    Console.WriteLine($"[Fonts] Found no {file} to load isolated; it is left to .NET.");
+                    continue;
+                }
                 if (dlopen(path, RTLD_NOW | RTLD_DEEPBIND) == IntPtr.Zero)
                     Console.WriteLine($"[Fonts] Could not load {path} isolated: {Marshal.PtrToStringUTF8(dlerror())}");
             }
@@ -58,20 +63,27 @@ internal static class NativeFontLibraries
     }
 
     /// <summary>
-    /// <paramref name="file"/> in the first of the host's native search directories holding it, the
-    /// directories and order .NET itself probes, so the file loaded here is the one .NET loads.
+    /// <paramref name="file"/> where .NET itself will load it from, so the file loaded here is the one
+    /// .NET loads: the first of the host's native search directories holding it, or, under Native
+    /// AOT, which has no host to set those, the app's own directory, where it probes instead.
     /// </summary>
     private static string? FindNativeFile(string file)
     {
-        if (AppContext.GetData("NATIVE_DLL_SEARCH_DIRECTORIES") is not string directories)
-            return null;
-
-        foreach (var directory in directories.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        foreach (var directory in NativeSearchDirectories())
         {
             var path = Path.Combine(directory, file);
             if (File.Exists(path)) return path;
         }
         return null;
+    }
+
+    private static IEnumerable<string> NativeSearchDirectories()
+    {
+        var directories = AppContext.GetData("NATIVE_DLL_SEARCH_DIRECTORIES") as string;
+        if (directories != null)
+            foreach (var directory in directories.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+                yield return directory;
+        yield return AppContext.BaseDirectory;
     }
 
     [DllImport("libdl.so.2")]
