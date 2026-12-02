@@ -131,4 +131,39 @@ public sealed class LinuxDesktopEntryTests : IDisposable
         Assert.Throws<ArgumentException>(() => new LinuxDesktopEntry(
             "DiffDino", "DiffDino", "A desktop\nGit client", "DiffDino", "Development;", IconSource));
     }
+
+    [Fact]
+    public void AProcessInsideTheMountIsTheAppImages()
+    {
+        Assert.Equal("/home/me/.local/bin/DiffDino.AppImage", LinuxDesktopEntry.OwnAppImage(
+            "/home/me/.local/bin/DiffDino.AppImage", "/tmp/.mount_DiffDiAb12", "/tmp/.mount_DiffDiAb12/usr/bin/DiffDino"));
+    }
+
+    [Fact]
+    public void AnAppImageInheritedFromAnotherIsNotTaken()
+    {
+        // Run from a terminal that DiffDino's AppImage opened: its APPIMAGE and APPDIR are in the environment.
+        Assert.Null(LinuxDesktopEntry.OwnAppImage(
+            "/home/me/.local/bin/DiffDino.AppImage", "/tmp/.mount_DiffDiAb12", "/home/me/.local/bin/Other.AppImage"));
+        Assert.Null(LinuxDesktopEntry.OwnAppImage(
+            "/home/me/.local/bin/DiffDino.AppImage", "/tmp/.mount_DiffDiAb12", "/tmp/.mount_OtherXy34/usr/bin/Other"));
+    }
+
+    [Fact]
+    public void AMountWhoseNameStartsTheSameIsAnother()
+    {
+        Assert.Null(LinuxDesktopEntry.OwnAppImage(
+            "/home/me/.local/bin/DiffDino.AppImage", "/tmp/.mount_Diff", "/tmp/.mount_DiffDiAb12/usr/bin/DiffDino"));
+    }
+
+    [Theory]
+    [InlineData(null, "/tmp/.mount_DiffDiAb12", "/tmp/.mount_DiffDiAb12/usr/bin/DiffDino")]
+    [InlineData("DiffDino.AppImage", "/tmp/.mount_DiffDiAb12", "/tmp/.mount_DiffDiAb12/usr/bin/DiffDino")]
+    [InlineData("/home/me/.local/bin/DiffDino.AppImage", null, "/tmp/.mount_DiffDiAb12/usr/bin/DiffDino")]
+    [InlineData("/home/me/.local/bin/DiffDino.AppImage", "", "/tmp/.mount_DiffDiAb12/usr/bin/DiffDino")]
+    [InlineData("/home/me/.local/bin/DiffDino.AppImage", "/tmp/.mount_DiffDiAb12", null)]
+    public void WithoutAllThreeThereIsNoAppImage(string? appImage, string? appDir, string? processPath)
+    {
+        Assert.Null(LinuxDesktopEntry.OwnAppImage(appImage, appDir, processPath));
+    }
 }

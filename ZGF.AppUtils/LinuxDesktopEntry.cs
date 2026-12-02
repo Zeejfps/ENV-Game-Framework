@@ -43,8 +43,11 @@ public sealed class LinuxDesktopEntry
     {
         if (!OperatingSystem.IsLinux()) return;
 
-        var appImage = Environment.GetEnvironmentVariable("APPIMAGE");
-        if (string.IsNullOrEmpty(appImage) || !Path.IsPathRooted(appImage)) return;
+        var appImage = OwnAppImage(
+            Environment.GetEnvironmentVariable("APPIMAGE"),
+            Environment.GetEnvironmentVariable("APPDIR"),
+            Environment.ProcessPath);
+        if (appImage == null) return;
 
         try
         {
@@ -54,6 +57,21 @@ public sealed class LinuxDesktopEntry
         {
             Console.Error.WriteLine($"Could not update the application menu entry: {e.Message}");
         }
+    }
+
+    // The AppImage this process was started from, or null when it was not started from one. APPIMAGE alone does not
+    // say: every process an AppImage starts inherits it, so an app run from a terminal that another AppImage opened
+    // would take that one for its own and point its entry at it. The process is the AppImage's only when its
+    // executable is inside APPDIR, the AppImage's own mount, which the AppImage's runtime sets with APPIMAGE.
+    public static string? OwnAppImage(string? appImage, string? appDir, string? processPath)
+    {
+        if (string.IsNullOrEmpty(appImage) || !Path.IsPathRooted(appImage)) return null;
+        if (string.IsNullOrEmpty(appDir) || !Path.IsPathRooted(appDir)) return null;
+        if (string.IsNullOrEmpty(processPath) || !Path.IsPathRooted(processPath)) return null;
+
+        var mount = Path.TrimEndingDirectorySeparator(Path.GetFullPath(appDir)) + Path.DirectorySeparatorChar;
+        if (!Path.GetFullPath(processPath).StartsWith(mount, StringComparison.Ordinal)) return null;
+        return appImage;
     }
 
     public bool Ensure(string appImagePath, string dataHome)
