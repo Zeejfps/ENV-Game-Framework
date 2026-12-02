@@ -66,8 +66,13 @@
             BeforeTargets="AssignTargetPaths"
             DependsOnTargets="ResolveProjectReferences;PublishZgfCefHelperAot">
         <ItemGroup>
-            <!-- The glob takes the executable with no extension too. The AOT helper's symbols do not ship. -->
+            <!-- The executable with no extension, as on Linux and macOS, is named on its own: the glob does not take
+                 it there. Removed first, so a glob that does take it never stages it twice. The AOT helper's symbols
+                 do not ship. -->
             <_ZgfCefHelperFile Include="$(_ZgfCefHelperOutDir)zgf-cef-helper.*" />
+            <_ZgfCefHelperFile Remove="$(_ZgfCefHelperOutDir)zgf-cef-helper" />
+            <_ZgfCefHelperFile Include="$(_ZgfCefHelperOutDir)zgf-cef-helper"
+                               Condition="Exists('$(_ZgfCefHelperOutDir)zgf-cef-helper')" />
             <_ZgfCefHelperFile Remove="$(_ZgfCefHelperOutDir)zgf-cef-helper.dbg;$(_ZgfCefHelperOutDir)zgf-cef-helper.pdb"
                                Condition="'$(_IsPublishing)' == 'true'" />
             <_ZgfCefHelperFile Include="$(_ZgfCefHelperOutDir)*CefGlue*.dll" />
