@@ -178,6 +178,10 @@ public sealed class UiFrames<TState> where TState : class, IUiState
     /// <summary>The caption buttons the last frame drew, and where they were laid out.</summary>
     public List<(CaptionButton Button, UiRect Rect)> TitleBarCaptionButtons => _driver.TitleBarCaptionButtons;
 
+    /// <summary>Whether the last frame drew one of its title bar drag areas or caption buttons topmost at
+    /// <paramref name="point"/>, as the platform asks when it hit-tests the window.</summary>
+    public bool TitleBarReaches(PointF point) => _driver.TitleBarReaches(point);
+
     /// <summary>The icon the window shows, from the next frame; null while it has none.</summary>
     public WindowIcon? WindowIcon
     {

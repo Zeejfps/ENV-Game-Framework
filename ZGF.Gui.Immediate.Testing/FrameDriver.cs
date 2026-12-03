@@ -85,6 +85,8 @@ internal sealed class FrameDriver<TState> where TState : class, IUiState
     public List<UiRect> TitleBarDragAreas { get; } = new();
     public CaptionButtonState CaptionButtonState { get; set; }
     public List<(CaptionButton Button, UiRect Rect)> TitleBarCaptionButtons { get; } = new();
+
+    public bool TitleBarReaches(PointF point) => _ui.IsTitleBarAreaOnTop(point);
     public WindowIcon? WindowIcon { get; set; }
 
     public const float SettleFrameTime = 1f / 60f;

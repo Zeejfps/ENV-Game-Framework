@@ -1,4 +1,5 @@
 using ZGF.Desktop;
+using ZGF.Geometry;
 
 namespace ZGF.Gui.Immediate.Tests;
 
@@ -175,6 +176,33 @@ public sealed class TitleBarTests
             frames.TitleBarCaptionButtons);
         Assert.True(hovered);
         Assert.False(pressed);
+    }
+
+    [Fact]
+    public void What_is_drawn_over_the_title_bar_takes_the_pointer_from_its_drag_area_and_caption_buttons()
+    {
+        var frames = InTitleBar(ui =>
+        {
+            using (ui.TitleBar("bar", new Box { Background = Background, Height = Sizing.Fixed(56f), Gap = 0f }))
+            {
+                ui.TitleBarDragArea("drag");
+                using (ui.CaptionButton("close", CaptionButton.Close, new Box { Width = 46f, Height = Sizing.Grow() }))
+                {
+                }
+            }
+            // A panel sliding in from the right, over the close button and the end of the drag area.
+            using (ui.Float(0f, 0f, 300f, 0f, new Box { Width = 100f, Height = 200f }, id: ui.GetId("panel")))
+            {
+            }
+        });
+        frames.CaptionButtons = null;
+
+        frames.Frame(2);
+
+        Assert.True(frames.TitleBarReaches(new PointF(100f, 20f)));
+        Assert.False(frames.TitleBarReaches(new PointF(320f, 20f)));
+        Assert.False(frames.TitleBarReaches(new PointF(380f, 20f)));
+        Assert.False(frames.TitleBarReaches(new PointF(100f, 100f)));
     }
 
     [Fact]

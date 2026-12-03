@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using ZGF.Desktop;
+using ZGF.Geometry;
 
 namespace ZGF.Gui.Immediate;
 
@@ -168,6 +170,24 @@ public abstract partial class Ui
             if (_rects.TryGetValue(id, out var rect))
                 areas.Add(rect);
         }
+    }
+
+    /// <summary>Whether what the last frame drew topmost at <paramref name="point"/>, in UI points, is one of its title
+    /// bar drag areas or caption buttons rather than something drawn over them. Asked between frames, as the platform
+    /// hit-tests the window.</summary>
+    internal bool IsTitleBarAreaOnTop(PointF point)
+    {
+        var top = TopmostAt(CollectionsMarshal.AsSpan(_hits), point, out _);
+        if (top == 0)
+            return false;
+        if (_titleBarDragAreas.Contains(top))
+            return true;
+        foreach (var (_, id) in _captionButtons)
+        {
+            if (id == top)
+                return true;
+        }
+        return false;
     }
 
     /// <summary>Puts where this frame's <see cref="CaptionButton(int, CaptionButton, Box)"/>s were laid out into

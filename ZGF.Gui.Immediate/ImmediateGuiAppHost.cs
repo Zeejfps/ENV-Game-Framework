@@ -75,6 +75,7 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
     private readonly List<RectI> _dragAreasOnWindow = new();
     private readonly List<(CaptionButton Button, UiRect Rect)> _captionButtons = new();
     private readonly List<CaptionButtonArea> _captionButtonsOnWindow = new();
+    private Func<PointI, bool>? _reachesTitleBar;
     private TitleBarContent? _titleBar;
     private readonly PopupPool _pool;
     private UiInput _pending = new();
@@ -641,7 +642,8 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
     {
         if (background == null)
             return null;
-        return new TitleBarContent(background.Value, _dragAreasOnWindow.ToArray(), _captionButtonsOnWindow.ToArray());
+        _reachesTitleBar ??= point => _ui.IsTitleBarAreaOnTop(ToUiSpace(point.X, point.Y));
+        return new TitleBarContent(background.Value, _dragAreasOnWindow.ToArray(), _captionButtonsOnWindow.ToArray(), _reachesTitleBar);
     }
 
     private void ApplyRequestedWindowState()

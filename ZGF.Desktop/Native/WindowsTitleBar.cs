@@ -261,12 +261,13 @@ internal sealed class WindowsTitleBar
         return HTCLIENT;
     }
 
+    /// <summary>The app's button at <paramref name="point"/>, unless the app draws something over it there.</summary>
     private CaptionButton? OwnButtonAt(PointI point)
     {
         foreach (var button in _content.Buttons)
         {
             if (button.Area.Contains(point))
-                return button.Button;
+                return _content.Reaches(point) ? button.Button : null;
         }
         return null;
     }
@@ -363,12 +364,13 @@ internal sealed class WindowsTitleBar
         return GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
     }
 
+    /// <summary>Whether <paramref name="point"/> is on a drag area the app draws nothing over.</summary>
     private bool IsOnDragArea(PointI point)
     {
         foreach (var area in _content.DragAreas)
         {
             if (area.Contains(point))
-                return true;
+                return _content.Reaches(point);
         }
         return false;
     }
