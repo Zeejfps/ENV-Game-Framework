@@ -7,6 +7,7 @@ public abstract partial class Ui
     private const string WindowIconImagePrefix = "window-icon-";
 
     private readonly List<int> _titleBarDragAreas = new();
+    private readonly List<(CaptionButton Button, int Id)> _captionButtons = new();
     private readonly Dictionary<int, ShownWindowIconImage> _windowIconImages = new();
 
     /// <summary>The icon the platform shows for the window, which <see cref="AppIcon"/> draws; null
@@ -20,13 +21,19 @@ public abstract partial class Ui
     /// <see cref="TitleBar(int, Box)"/>; false where the platform keeps the title bar to itself.</summary>
     public bool CanDrawTitleBar { get; internal set; }
 
-    /// <summary>Where the platform draws its caption buttons over the title bar, in UI points; null while
-    /// the window's content does not reach under its title bar.</summary>
-    internal UiRect? CaptionButtons { get; set; }
+    /// <summary>Which of the caption buttons the frame draws (<see cref="CaptionButton(int, CaptionButton, Box)"/>)
+    /// the pointer is over and holds down, as the platform tells: none while the frame draws none.</summary>
+    internal CaptionButtonState CaptionButtonState { get; set; }
 
-    /// <summary>How much of the window, from its top, lies off the screen, in UI points: the content
-    /// starts below it.</summary>
-    internal float HiddenTop { get; set; }
+    /// <summary>Where the platform draws its caption buttons over the title bar, in UI points; null while
+    /// the window's content does not reach under its title bar. What is drawn over the window rather than
+    /// in a <see cref="TitleBar(int, Box)"/>, such as a float, keeps clear of it with this.</summary>
+    public UiRect? CaptionButtons { get; internal set; }
+
+    /// <summary>How much of the window, from its top, lies off the screen, in UI points, as for a
+    /// maximized window whose content reaches under its title bar: the content starts below it, and so
+    /// should what floats at the window's top.</summary>
+    public float HiddenTop { get; internal set; }
 
     /// <summary>The color of the title bar recorded this frame, or null when none was, and the window's
     /// title bar gets its own strip again.</summary>
@@ -34,20 +41,32 @@ public abstract partial class Ui
 
     public Scope TitleBar(string id, Box box = default) => TitleBar(GetId(id), box);
 
-    /// <summary>A row in the window's native title bar, as tall as it, that leaves the room of the
-    /// platform's caption buttons free at its end. Record it at the top of the window, every frame the
+    /// <summary>A row in the window's native title bar, as tall as it unless <paramref name="box"/> sizes
+    /// it taller, the caption buttons then keeping to its top, that leaves the room of the platform's
+    /// caption buttons free at its end. Record it at the top of the window, every frame the
     /// title bar should hold it, while <see cref="CanDrawTitleBar"/>: the window's content reaches under
-    /// its title bar while one is recorded. The caption buttons are drawn on its background. Mark where it
+    /// its title bar while one is recorded. The caption buttons are drawn on its background, over the
+    /// window's where that is see-through. Mark where it
     /// moves the window with <see cref="TitleBarDragArea(int, Box)"/>.</summary>
     public Scope TitleBar(int id, Box box = default)
     {
-        TitleBarBackground = box.Background ?? WindowBackground;
+        TitleBarBackground = OverWindow(box.Background ?? WindowBackground);
         var padding = box.Padding ?? default;
         return Row(id, box with
         {
-            Height = Sizing.Fixed(TitleBarHeight()),
+            Height = box.Height ?? Sizing.Fixed(TitleBarHeight()),
             Padding = LeaveCaptionButtonsFree(padding),
         });
+    }
+
+    /// <summary><paramref name="color"/> as it shows over the window's background, opaque, as the
+    /// platform draws the caption buttons on an opaque color.</summary>
+    private uint OverWindow(uint color)
+    {
+        var alpha = (color >> 24) & 0xFFu;
+        if (alpha == 0xFFu)
+            return color;
+        return UiColor.Mix(WindowBackground | 0xFF000000u, color | 0xFF000000u, alpha / 255f);
     }
 
     /// <summary>As tall as the caption buttons: a maximized window's keeps the height it has while
@@ -81,6 +100,28 @@ public abstract partial class Ui
             Height = box.Height ?? Sizing.Grow(),
         });
     }
+
+    public Scope CaptionButton(string id, CaptionButton button, Box box = default) => CaptionButton(GetId(id), button, box);
+
+    /// <summary>
+    /// One of the window's caption buttons, drawn by the app in its <see cref="TitleBar(int, Box)"/> in place of the
+    /// platform's, which then draws none: what is recorded inside is what it shows. The platform takes it as its own, so
+    /// it minimizes, maximizes or restores, or closes the window, and its maximize shows Snap Layouts, as the platform's
+    /// do; the pointer over it is the platform's rather than the content's, so it says whether it is hovered or pressed
+    /// with <see cref="IsCaptionButtonHovered"/> and <see cref="IsCaptionButtonPressed"/> rather than through input.
+    /// Record each of the three, every frame, while <see cref="CanDrawTitleBar"/>.
+    /// </summary>
+    public Scope CaptionButton(int id, CaptionButton button, Box box = default)
+    {
+        _captionButtons.Add((button, id));
+        return Row(id, box);
+    }
+
+    /// <summary>Whether the pointer is over <paramref name="button"/>, drawn by the app.</summary>
+    public bool IsCaptionButtonHovered(CaptionButton button) => CaptionButtonState.Hovered == button;
+
+    /// <summary>Whether the pointer holds <paramref name="button"/>, drawn by the app, down.</summary>
+    public bool IsCaptionButtonPressed(CaptionButton button) => CaptionButtonState.Pressed == button;
 
     /// <summary>The window's icon, <paramref name="size"/> points square, drawn in the content as the
     /// app's own picture, such as in a title bar's menu or an About dialog. Records nothing while the
@@ -129,9 +170,22 @@ public abstract partial class Ui
         }
     }
 
+    /// <summary>Puts where this frame's <see cref="CaptionButton(int, CaptionButton, Box)"/>s were laid out into
+    /// <paramref name="buttons"/>, in UI points.</summary>
+    internal void ListCaptionButtons(List<(CaptionButton Button, UiRect Rect)> buttons)
+    {
+        buttons.Clear();
+        foreach (var (button, id) in _captionButtons)
+        {
+            if (_rects.TryGetValue(id, out var rect))
+                buttons.Add((button, rect));
+        }
+    }
+
     private void BeginTitleBar()
     {
         TitleBarBackground = null;
         _titleBarDragAreas.Clear();
+        _captionButtons.Clear();
     }
 }

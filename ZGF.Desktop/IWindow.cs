@@ -129,6 +129,9 @@ public interface IWindow : IDisposable
     // Where the platform draws its caption buttons over the content, in window coordinates: the room
     // the content leaves free. Empty while the title bar has its own strip.
     RectI CaptionButtons { get; }
+    // Which of the caption buttons the content draws (TitleBarContent.Buttons) the pointer is over or
+    // holds down. A change draws the window again.
+    CaptionButtonState CaptionButtonState { get; }
 
     // How many pixels of the content, from its top, lie off the screen: where a maximized window's
     // frame reaches past its monitor and the content starts at the frame's top (Windows).

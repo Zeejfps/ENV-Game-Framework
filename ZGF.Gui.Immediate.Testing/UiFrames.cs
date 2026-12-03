@@ -168,6 +168,16 @@ public sealed class UiFrames<TState> where TState : class, IUiState
     /// <summary>Where the last frame's title bar drag areas were laid out.</summary>
     public List<UiRect> TitleBarDragAreas => _driver.TitleBarDragAreas;
 
+    /// <summary>Which caption buttons the app draws the platform says are hovered and pressed, from the next frame.</summary>
+    public CaptionButtonState CaptionButtonState
+    {
+        get => _driver.CaptionButtonState;
+        set => _driver.CaptionButtonState = value;
+    }
+
+    /// <summary>The caption buttons the last frame drew, and where they were laid out.</summary>
+    public List<(CaptionButton Button, UiRect Rect)> TitleBarCaptionButtons => _driver.TitleBarCaptionButtons;
+
     /// <summary>The icon the window shows, from the next frame; null while it has none.</summary>
     public WindowIcon? WindowIcon
     {

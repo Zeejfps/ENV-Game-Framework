@@ -83,6 +83,8 @@ internal sealed class FrameDriver<TState> where TState : class, IUiState
     public float HiddenTop { get; set; }
     public uint? TitleBarBackground { get; private set; }
     public List<UiRect> TitleBarDragAreas { get; } = new();
+    public CaptionButtonState CaptionButtonState { get; set; }
+    public List<(CaptionButton Button, UiRect Rect)> TitleBarCaptionButtons { get; } = new();
     public WindowIcon? WindowIcon { get; set; }
 
     public const float SettleFrameTime = 1f / 60f;
@@ -374,6 +376,7 @@ internal sealed class FrameDriver<TState> where TState : class, IUiState
         _ui.CanDrawTitleBar = CanDrawTitleBar;
         _ui.CaptionButtons = CaptionButtons;
         _ui.HiddenTop = HiddenTop;
+        _ui.CaptionButtonState = CaptionButtonState;
         _ui.WindowIcon = WindowIcon;
         _ui.BeginFrame(_frame, deltaTime, RealTime, Width, Height);
     }
@@ -399,6 +402,7 @@ internal sealed class FrameDriver<TState> where TState : class, IUiState
         WindowBackground = _ui.WindowBackground;
         TitleBarBackground = _ui.TitleBarBackground;
         _ui.ListTitleBarDragAreas(TitleBarDragAreas);
+        _ui.ListCaptionButtons(TitleBarCaptionButtons);
         if (_ui.ShowDialogs(FilePicker))
             _pending.DismissPopups();
         if (_ui.HasFoldersToOpen)

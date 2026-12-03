@@ -97,6 +97,87 @@ public sealed class TitleBarTests
     }
 
     [Fact]
+    public void A_title_bar_sized_taller_than_the_caption_buttons_keeps_its_height_and_leaves_their_room_free()
+    {
+        var frames = InTitleBar(ui =>
+        {
+            using (ui.TitleBar("bar", new Box { Background = Background, Height = Sizing.Fixed(56f), Gap = 0f }))
+                ui.TitleBarDragArea("drag");
+        });
+
+        frames.Frame(2);
+
+        Assert.Equal(new UiRect(0f, 0f, 400f, 56f), frames.RectOf("bar"));
+        Assert.Equal(new UiRect(0f, 0f, Buttons.X, 56f), Assert.Single(frames.TitleBarDragAreas));
+    }
+
+    [Fact]
+    public void A_see_through_title_bar_reports_its_color_over_the_window_background()
+    {
+        var frames = InTitleBar(ui =>
+        {
+            ui.WindowBackground = 0xFF000000u;
+            using (ui.TitleBar("bar", new Box { Background = 0x80FFFFFFu }))
+            {
+            }
+        });
+
+        frames.Frame();
+
+        Assert.Equal(0xFF808080u, frames.TitleBarBackground);
+    }
+
+    [Fact]
+    public void A_frame_reads_where_the_caption_buttons_are_and_how_much_of_the_window_is_off_the_screen()
+    {
+        UiRect? buttons = null;
+        var hidden = 0f;
+        var frames = InTitleBar(ui =>
+        {
+            buttons = ui.CaptionButtons;
+            hidden = ui.HiddenTop;
+        });
+        frames.HiddenTop = 7f;
+
+        frames.Frame();
+
+        Assert.Equal(Buttons, buttons);
+        Assert.Equal(7f, hidden);
+    }
+
+    [Fact]
+    public void Caption_buttons_the_app_draws_are_listed_where_they_are_laid_out_and_read_their_state_from_the_platform()
+    {
+        var hovered = false;
+        var pressed = false;
+        var frames = InTitleBar(ui =>
+        {
+            using (ui.TitleBar("bar", new Box { Background = Background, Height = Sizing.Fixed(56f), Gap = 0f }))
+            {
+                ui.TitleBarDragArea("drag");
+                using (ui.CaptionButton("min", CaptionButton.Minimize, new Box { Width = 46f, Height = Sizing.Grow() }))
+                {
+                }
+                using (ui.CaptionButton("close", CaptionButton.Close, new Box { Width = 46f, Height = Sizing.Grow() }))
+                {
+                }
+            }
+            hovered = ui.IsCaptionButtonHovered(CaptionButton.Close);
+            pressed = ui.IsCaptionButtonPressed(CaptionButton.Close);
+        });
+        frames.CaptionButtons = null;
+        frames.CaptionButtonState = new CaptionButtonState(CaptionButton.Close, null);
+
+        frames.Frame(2);
+
+        Assert.Equal(
+            [(CaptionButton.Minimize, new UiRect(308f, 0f, 46f, 56f)), (CaptionButton.Close, new UiRect(354f, 0f, 46f, 56f))],
+            frames.TitleBarCaptionButtons);
+        Assert.True(hovered);
+        Assert.False(pressed);
+    }
+
+    [Fact]
     public void Until_the_caption_buttons_are_known_a_title_bar_is_as_tall_as_a_menu_bar_and_spans_the_window()
     {
         var frames = InTitleBar(TitleBarWithMenus);

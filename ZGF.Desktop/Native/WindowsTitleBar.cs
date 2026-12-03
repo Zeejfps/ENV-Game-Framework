@@ -7,7 +7,12 @@ namespace ZGF.Desktop;
 /// <summary>A window whose content reaches under its native title bar. The title bar's strip goes to the
 /// client area, DWM keeps drawing the caption buttons over it in the title bar's color, and hit testing
 /// hands the caption buttons, the top resize edge and the app's drag areas back to Windows, so snapping,
-/// Snap Layouts and the system menu work as they do with the native title bar.</summary>
+/// Snap Layouts and the system menu work as they do with the native title bar. Where the app draws the
+/// caption buttons itself (<see cref="TitleBarContent.Buttons"/>), DWM draws none, and hit testing names
+/// the app's as Windows' own, so they show Snap Layouts as DWM's do; the pointer over them is then not
+/// the content's, so the title bar follows it, tells the app which is hovered and held
+/// (<see cref="ButtonState"/>), and minimizes, maximizes, restores or closes the window as one is
+/// pressed and let go of over it.</summary>
 [SupportedOSPlatform("windows")]
 internal sealed class WindowsTitleBar
 {
@@ -16,6 +21,27 @@ internal sealed class WindowsTitleBar
     private const uint WM_SIZE = 0x0005;
     private const uint WM_NCCALCSIZE = 0x0083;
     private const uint WM_NCHITTEST = 0x0084;
+    private const uint WM_NCMOUSEMOVE = 0x00A0;
+    private const uint WM_NCLBUTTONDOWN = 0x00A1;
+    private const uint WM_NCLBUTTONUP = 0x00A2;
+    private const uint WM_NCLBUTTONDBLCLK = 0x00A3;
+    private const uint WM_NCMOUSELEAVE = 0x02A2;
+    private const uint WM_SYSCOMMAND = 0x0112;
+    private const uint WM_MOUSEMOVE = 0x0200;
+    private const uint WM_LBUTTONUP = 0x0202;
+    private const uint WM_CAPTURECHANGED = 0x0215;
+
+    private const int HTMINBUTTON = 8;
+    private const int HTMAXBUTTON = 9;
+    private const int HTCLOSE = 20;
+
+    private const int SC_MINIMIZE = 0xF020;
+    private const int SC_MAXIMIZE = 0xF030;
+    private const int SC_RESTORE = 0xF120;
+    private const int SC_CLOSE = 0xF060;
+
+    private const uint TME_LEAVE = 0x00000002;
+    private const uint TME_NONCLIENT = 0x00000010;
 
     private const int HTCLIENT = 1;
     private const int HTCAPTION = 2;
@@ -38,6 +64,16 @@ internal sealed class WindowsTitleBar
     private readonly IntPtr _hwnd;
     private TitleBarContent _content;
     private int _extendedFrameTop = -1;
+    private bool _trackingLeave;
+
+    /// <summary>The app's button the left mouse button went down on, while it is held.</summary>
+    private CaptionButton? _holding;
+
+    /// <summary>Which of the app's caption buttons the pointer is over and holds down.</summary>
+    public CaptionButtonState ButtonState { get; private set; }
+
+    /// <summary>Whether the app draws the caption buttons, so DWM draws none.</summary>
+    private bool OwnButtons => _content.Buttons.Count > 0;
 
     public WindowsTitleBar(IntPtr hwnd, TitleBarContent content)
     {
@@ -60,9 +96,14 @@ internal sealed class WindowsTitleBar
     public void Show(TitleBarContent content)
     {
         var background = _content.Background;
+        var ownButtons = OwnButtons;
         _content = content;
         if (content.Background != background)
             WindowsDwm.SetCaptionColor(_hwnd, content.Background);
+        if (OwnButtons != ownButtons)
+            ExtendFrameUnderCaptionButtons();
+        if (!OwnButtons)
+            SetButtonState(CaptionButtonState.None);
     }
 
     public void Restore()
@@ -108,6 +149,63 @@ internal sealed class WindowsTitleBar
                 ExtendFrameUnderCaptionButtons();
                 result = CallWindowProc(next, _hwnd, msg, wParam, lParam);
                 return true;
+            case WM_NCMOUSEMOVE when OwnButtons:
+                FollowPointer(ButtonOfHit(wParam));
+                result = CallWindowProc(next, _hwnd, msg, wParam, lParam);
+                return true;
+            case WM_NCMOUSELEAVE when OwnButtons:
+                _trackingLeave = false;
+                if (_holding == null)
+                    SetButtonState(CaptionButtonState.None);
+                result = CallWindowProc(next, _hwnd, msg, wParam, lParam);
+                return true;
+            // Taken from Windows, which would otherwise press its own buttons, drawn over the app's. The window takes
+            // the mouse until it is let go of, as Windows does for its own, so the release is seen wherever it is: it
+            // presses the button only over that button.
+            case WM_NCLBUTTONDOWN or WM_NCLBUTTONDBLCLK when OwnButtons && ButtonOfHit(wParam) != null:
+            {
+                var button = ButtonOfHit(wParam);
+                SetButtonState(new CaptionButtonState(button, button));
+                _holding = button;
+                SetCapture(_hwnd);
+                result = IntPtr.Zero;
+                return true;
+            }
+            case WM_MOUSEMOVE when _holding != null:
+            {
+                var over = OwnButtonAt(new PointI((short)(lParam.ToInt64() & 0xFFFF), (short)((lParam.ToInt64() >> 16) & 0xFFFF)));
+                SetButtonState(new CaptionButtonState(over, over == _holding ? _holding : null));
+                result = IntPtr.Zero;
+                return true;
+            }
+            case WM_LBUTTONUP when _holding != null:
+            {
+                var held = _holding.Value;
+                var over = OwnButtonAt(new PointI((short)(lParam.ToInt64() & 0xFFFF), (short)((lParam.ToInt64() >> 16) & 0xFFFF)));
+                LetGo();
+                SetButtonState(new CaptionButtonState(over, null));
+                if (over == held)
+                    Press(held);
+                result = IntPtr.Zero;
+                return true;
+            }
+            case WM_CAPTURECHANGED when _holding != null:
+                _holding = null;
+                SetButtonState(ButtonState with { Pressed = null });
+                result = CallWindowProc(next, _hwnd, msg, wParam, lParam);
+                return true;
+            case WM_NCLBUTTONUP when OwnButtons && ButtonOfHit(wParam) != null:
+            {
+                // Released without the mouse taken, as when taking it failed: pressed over the button it was held on.
+                var button = ButtonOfHit(wParam);
+                var held = _holding;
+                LetGo();
+                SetButtonState(new CaptionButtonState(button, null));
+                if (held != null && held == button)
+                    Press(button.Value);
+                result = IntPtr.Zero;
+                return true;
+            }
             default:
                 result = IntPtr.Zero;
                 return false;
@@ -144,7 +242,13 @@ internal sealed class WindowsTitleBar
 
     private IntPtr HitTest(IntPtr next, IntPtr wParam, IntPtr lParam)
     {
-        if (WindowsDwm.HitTestCaptionButtons(_hwnd, WM_NCHITTEST, wParam, lParam, out var button))
+        if (OwnButtons)
+        {
+            var own = OwnButtonAt(ToClient(lParam));
+            if (own != null)
+                return HitOf(own.Value);
+        }
+        else if (WindowsDwm.HitTestCaptionButtons(_hwnd, WM_NCHITTEST, wParam, lParam, out var button))
             return button;
         var hit = CallWindowProc(next, _hwnd, WM_NCHITTEST, wParam, lParam);
         if (hit != HTCLIENT)
@@ -155,6 +259,84 @@ internal sealed class WindowsTitleBar
         if (IsOnDragArea(point))
             return HTCAPTION;
         return HTCLIENT;
+    }
+
+    private CaptionButton? OwnButtonAt(PointI point)
+    {
+        foreach (var button in _content.Buttons)
+        {
+            if (button.Area.Contains(point))
+                return button.Button;
+        }
+        return null;
+    }
+
+    private static IntPtr HitOf(CaptionButton button) => button switch
+    {
+        CaptionButton.Minimize => HTMINBUTTON,
+        CaptionButton.Maximize => HTMAXBUTTON,
+        CaptionButton.Close => HTCLOSE,
+        _ => throw new ArgumentOutOfRangeException(nameof(button), button, null),
+    };
+
+    /// <summary>The button a non-client message's hit-test code names, when it names one.</summary>
+    private static CaptionButton? ButtonOfHit(IntPtr wParam) => wParam.ToInt64() switch
+    {
+        HTMINBUTTON => CaptionButton.Minimize,
+        HTMAXBUTTON => CaptionButton.Maximize,
+        HTCLOSE => CaptionButton.Close,
+        _ => null,
+    };
+
+    /// <summary>The pointer moved over the frame, onto <paramref name="button"/> or none: what it holds
+    /// down stays held only over that button, and it is told once it leaves the frame.</summary>
+    private void FollowPointer(CaptionButton? button)
+    {
+        if (!_trackingLeave)
+        {
+            var track = new TRACKMOUSEEVENT
+            {
+                Size = (uint)Marshal.SizeOf<TRACKMOUSEEVENT>(),
+                Flags = TME_LEAVE | TME_NONCLIENT,
+                Hwnd = _hwnd,
+            };
+            _trackingLeave = TrackMouseEvent(ref track);
+        }
+        var pressed = ButtonState.Pressed;
+        SetButtonState(new CaptionButtonState(button, pressed != null && pressed == button ? pressed : null));
+    }
+
+    /// <summary>Gives the mouse back once a button held is let go of.</summary>
+    private void LetGo()
+    {
+        if (_holding == null)
+            return;
+        _holding = null;
+        if (GetCapture() == _hwnd)
+            ReleaseCapture();
+    }
+
+    private void SetButtonState(CaptionButtonState state)
+    {
+        if (state == ButtonState)
+            return;
+        ButtonState = state;
+        // The window draws again, as for any damage, so the app shows the change.
+        InvalidateRect(_hwnd, IntPtr.Zero, false);
+    }
+
+    /// <summary>Does what <paramref name="button"/> does, as Windows' own would: through the system menu's
+    /// commands, so the window animates and asks to close as it does for them.</summary>
+    private void Press(CaptionButton button)
+    {
+        var command = button switch
+        {
+            CaptionButton.Minimize => SC_MINIMIZE,
+            CaptionButton.Maximize => IsZoomed(_hwnd) ? SC_RESTORE : SC_MAXIMIZE,
+            CaptionButton.Close => SC_CLOSE,
+            _ => throw new ArgumentOutOfRangeException(nameof(button), button, null),
+        };
+        PostMessage(_hwnd, WM_SYSCOMMAND, new IntPtr(command), IntPtr.Zero);
     }
 
     private bool IsOnTopEdge(PointI point)
@@ -237,6 +419,16 @@ internal sealed class WindowsTitleBar
     /// for it already leaves the buttons' room.</summary>
     private void ExtendFrameUnderCaptionButtons()
     {
+        if (OwnButtons)
+        {
+            // No frame in the client area, where DWM would draw its buttons; the app's take their room.
+            CaptionButtons = default;
+            if (_extendedFrameTop == 0)
+                return;
+            _extendedFrameTop = 0;
+            WindowsDwm.ExtendFrameIntoClientArea(_hwnd, 0);
+            return;
+        }
         CaptionButtons = ReadCaptionButtons();
         var top = Math.Max(1, CaptionButtons.Bottom);
         if (top == _extendedFrameTop)
@@ -259,6 +451,33 @@ internal sealed class WindowsTitleBar
 
     [StructLayout(LayoutKind.Sequential)]
     private struct POINT { public int X, Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TRACKMOUSEEVENT
+    {
+        public uint Size;
+        public uint Flags;
+        public IntPtr Hwnd;
+        public uint HoverTime;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool TrackMouseEvent(ref TRACKMOUSEEVENT track);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetCapture(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetCapture();
+
+    [DllImport("user32.dll")]
+    private static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll")]
+    private static extern bool InvalidateRect(IntPtr hwnd, IntPtr rect, bool erase);
+
+    [DllImport("user32.dll", EntryPoint = "PostMessageW")]
+    private static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT { public int Left, Top, Right, Bottom; }

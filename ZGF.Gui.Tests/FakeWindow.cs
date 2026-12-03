@@ -181,6 +181,7 @@ internal sealed class FakeWindow : IWindow
     public bool CanExtendIntoTitleBar { get; set; }
     public TitleBarContent? TitleBar { get; private set; }
     public RectI CaptionButtons { get; set; }
+    public CaptionButtonState CaptionButtonState { get; set; }
     public void ExtendIntoTitleBar(TitleBarContent? content) => TitleBar = content;
     public void RequestRedraw() => NeedsRedraw = true;
 

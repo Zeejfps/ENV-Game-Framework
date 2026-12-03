@@ -73,6 +73,8 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
     private readonly List<UiRect> _dragAreas = new();
     private readonly ConcurrentQueue<Action> _ticked = new();
     private readonly List<RectI> _dragAreasOnWindow = new();
+    private readonly List<(CaptionButton Button, UiRect Rect)> _captionButtons = new();
+    private readonly List<CaptionButtonArea> _captionButtonsOnWindow = new();
     private TitleBarContent? _titleBar;
     private readonly PopupPool _pool;
     private UiInput _pending = new();
@@ -542,6 +544,7 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
     {
         _ui.CanDrawTitleBar = _window.CanExtendIntoTitleBar;
         _ui.CaptionButtons = CaptionButtonsInUiSpace();
+        _ui.CaptionButtonState = _window.CaptionButtonState;
         _ui.HiddenTop = ToUiSpace(0, _window.HiddenContentTop).Y;
     }
 
@@ -564,6 +567,7 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
             return;
         var background = _ui.TitleBarBackground;
         ListDragAreasOnWindow();
+        ListCaptionButtonsOnWindow();
         if (IsTitleBarShown(background))
             return;
         _titleBar = CreateTitleBarContent(background);
@@ -579,6 +583,14 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
         _dragAreasOnWindow.Clear();
         foreach (var area in _dragAreas)
             _dragAreasOnWindow.Add(ToWindowRect(area));
+    }
+
+    private void ListCaptionButtonsOnWindow()
+    {
+        _ui.ListCaptionButtons(_captionButtons);
+        _captionButtonsOnWindow.Clear();
+        foreach (var (button, rect) in _captionButtons)
+            _captionButtonsOnWindow.Add(new CaptionButtonArea(button, ToWindowRect(rect)));
     }
 
     private RectI ToWindowRect(UiRect rect)
@@ -598,7 +610,7 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
             return background == null;
         if (background != _titleBar.Background)
             return false;
-        return AreDragAreasShown(_titleBar.DragAreas);
+        return AreDragAreasShown(_titleBar.DragAreas) && AreCaptionButtonsShown(_titleBar.Buttons);
     }
 
     private bool AreDragAreasShown(IReadOnlyList<RectI> shown)
@@ -613,11 +625,23 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
         return true;
     }
 
+    private bool AreCaptionButtonsShown(IReadOnlyList<CaptionButtonArea> shown)
+    {
+        if (shown.Count != _captionButtonsOnWindow.Count)
+            return false;
+        for (var i = 0; i < shown.Count; i++)
+        {
+            if (shown[i] != _captionButtonsOnWindow[i])
+                return false;
+        }
+        return true;
+    }
+
     private TitleBarContent? CreateTitleBarContent(uint? background)
     {
         if (background == null)
             return null;
-        return new TitleBarContent(background.Value, _dragAreasOnWindow.ToArray());
+        return new TitleBarContent(background.Value, _dragAreasOnWindow.ToArray(), _captionButtonsOnWindow.ToArray());
     }
 
     private void ApplyRequestedWindowState()

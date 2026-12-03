@@ -44,6 +44,8 @@ internal class WindowPlatform
 
     public virtual RectI CaptionButtons(IntPtr window) => default;
 
+    public virtual CaptionButtonState CaptionButtonState(IntPtr window) => Desktop.CaptionButtonState.None;
+
     /// <summary>How many pixels of the content, from its top, lie off the screen: where a maximized
     /// window's frame reaches past its monitor and the content starts at the frame's top.</summary>
     public virtual int HiddenContentTop(IntPtr window) => 0;
