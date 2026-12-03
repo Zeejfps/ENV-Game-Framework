@@ -84,6 +84,9 @@ public sealed class UiInput
     private readonly List<GamepadStroke> _releasedGamepad = new();
     private GamepadButtons _gamepadDown;
 
+    /// <summary>The pads as last read, raw: what is handed to whatever the pad is given away to.</summary>
+    private GamepadState _gamepadState;
+
     public PointF Pointer { get; private set; } = Offscreen;
 
     /// <summary>How far the pointer moved since the previous frame, in UI points: what steers while the pointer
@@ -139,6 +142,14 @@ public sealed class UiInput
     public PointF GamepadScroll => GamepadWithheld ? default : _gamepadScroll;
 
     private PointF _gamepadScroll;
+
+    /// <summary>Whether a gamepad is connected, given away or not: not input, so it is never withheld.</summary>
+    public bool GamepadConnected => _gamepadState.IsConnected;
+
+    /// <summary>The pads as last read, raw, the buttons held as the UI sees them (the d-pad with the left stick's
+    /// directions, the triggers past halfway) and the right stick without its dead zone, withheld or not: what
+    /// <see cref="Ui.YieldGamepad"/> hands to what the pad is given to.</summary>
+    internal GivenGamepad GamepadUnderneath => new(_gamepadState, _gamepadDown, _gamepadScroll);
 
     /// <summary>Whether this frame's gamepad input is kept from the UI, as <see cref="Ui.YieldGamepad"/> asks: no
     /// strokes, nothing held and the stick at rest, though <see cref="LastDevice"/> still follows the pad.</summary>
@@ -375,6 +386,9 @@ public sealed class UiInput
         HasEvents = true;
     }
 
+    /// <summary>The pads now read <paramref name="state"/>, raw.</summary>
+    internal void ReadGamepad(GamepadState state) => _gamepadState = state;
+
     /// <summary>The right stick now points at <paramref name="scroll"/>, its dead zone taken out.</summary>
     internal void ScrollGamepad(PointF scroll)
     {
@@ -542,6 +556,7 @@ public sealed class UiInput
         Composition = previous.Composition;
         _gamepadDown = previous._gamepadDown;
         _gamepadScroll = previous._gamepadScroll;
+        _gamepadState = previous._gamepadState;
         GamepadWithheld = false;
         LastDevice = previous.LastDevice;
         Pointer = previous.Pointer;
@@ -572,6 +587,7 @@ public sealed class UiInput
         _releasedGamepad.Clear();
         _gamepadDown = GamepadButtons.None;
         _gamepadScroll = default;
+        _gamepadState = default;
         _text.Clear();
         Text = "";
         Composition = PreeditText.Empty;

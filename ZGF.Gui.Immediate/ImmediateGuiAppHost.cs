@@ -82,6 +82,9 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
     private TitleBarContent? _titleBar;
     private readonly PopupPool _pool;
     private readonly GamepadPoller _gamepad = new();
+
+    /// <summary>The pads as last read.</summary>
+    private GamepadState _lastGamepad;
     private UiInput _pending = new();
     private UiInput _frame = new();
     private readonly StopwatchTimestamp _startTime = StopwatchTimestamp.Now();
@@ -789,7 +792,12 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
         if (!_render.App.IsForeground)
             return;
         var state = _render.App.ReadGamepads();
-        if (_gamepad.Read(state, tick.Now.SecondsSince(_startTime), _pending))
+        // A pad given away (Ui.YieldGamepad) is read by what it was given to every frame it changes at all, the sticks'
+        // smallest moves included; and a pad plugged in or out is a change the app may show.
+        var changed = state != _lastGamepad;
+        var connection = state.IsConnected != _lastGamepad.IsConnected;
+        _lastGamepad = state;
+        if (_gamepad.Read(state, tick.Now.SecondsSince(_startTime), _pending) || connection || (changed && _ui.GamepadGivenAway))
             RequestRedraw();
         if (state.IsConnected)
             tick.WakeAt(tick.Now.After(GamepadPollInterval));

@@ -53,6 +53,7 @@ internal sealed class GamepadPoller
     public bool Read(GamepadState state, double now, UiInput input)
     {
         var stroked = false;
+        input.ReadGamepad(state);
         var held = HeldOf(state);
         _ignored = _ignored.Intersect(held);
         held = held.Except(_ignored);
@@ -90,7 +91,7 @@ internal sealed class GamepadPoller
     }
 
     /// <summary>Lets go of everything held, as when the app goes behind another: a release for each, and none of them
-    /// presses again until it is let go of and pressed anew. The right stick stops scrolling.</summary>
+    /// presses again until it is let go of and pressed anew. The right stick stops scrolling, and the pad reads as at rest.</summary>
     public void ReleaseAll(UiInput input)
     {
         for (var button = GamepadButton.A; button <= GamepadButton.RightTrigger; button++)
@@ -101,6 +102,8 @@ internal sealed class GamepadPoller
         _ignored = _ignored.Union(_held);
         _held = GamepadButtons.None;
         input.ScrollGamepad(default);
+        // Still connected, but at rest: what is held is let go of, as nothing reads it until the app is in front again.
+        input.ReadGamepad(input.GamepadConnected ? GamepadState.Connected() : GamepadState.Disconnected);
     }
 
     /// <summary>The buttons <paramref name="state"/> holds, with the d-pad directions its left stick leans in and the

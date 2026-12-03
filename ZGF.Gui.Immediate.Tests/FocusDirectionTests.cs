@@ -500,6 +500,7 @@ public sealed class GamepadYieldTests
     private bool _yield;
     private int _reclaims;
     private bool _heldSeen;
+    private GivenGamepad _given;
 
     public GamepadYieldTests() => _frames = new UiFrames(new DefaultUiState(), body: Body) { FrameTime = 1f / 60f };
 
@@ -508,7 +509,87 @@ public sealed class GamepadYieldTests
         _seen.AddRange(ui.Input.Gamepad.AsSpan());
         _heldSeen = ui.Input.IsGamepadDown(GamepadButton.View);
         if (ui.GamepadReclaimed) _reclaims++;
-        if (_yield) ui.YieldGamepad();
+        _given = _yield ? ui.YieldGamepad() : GivenGamepad.None;
+    }
+
+    [Fact]
+    public void What_the_pad_is_given_to_reads_it_whole_from_the_frame_after_the_first_yield()
+    {
+        _yield = true;
+        _frames.PressGamepad(GamepadButton.A).Frame();
+        Assert.False(_given.IsGiven);
+
+        _frames.MoveGamepadStick(GamepadStick.Left, 0.9f, 0.1f).MoveGamepadStick(GamepadStick.Right, 0f, 0.6f)
+            .PullGamepadTriggers(0.1f, 0.8f).Frame();
+
+        Assert.True(_given.IsGiven);
+        Assert.Equal(0.9f, _given.State.LeftX);
+        Assert.Equal(0.8f, _given.State.RightTrigger);
+        Assert.True(_given.State.IsDown(GamepadButton.A));
+        Assert.Equal(GamepadButtons.Of(GamepadButton.A, GamepadButton.DpadRight, GamepadButton.RightTrigger), _given.Held);
+        // 0.6 less the dead zone of 0.2 is half of what is left.
+        Assert.Equal(0f, _given.RightStick.X);
+        Assert.InRange(_given.RightStick.Y, 0.49f, 0.51f);
+        // The UI saw only A, pressed on the frame that first asked, before the pad was given away.
+        Assert.Equal([new GamepadStroke(GamepadButton.A, false)], _seen);
+    }
+
+    [Fact]
+    public void The_stick_lets_go_of_its_direction_a_little_below_where_it_pressed_it()
+    {
+        _yield = true;
+        _frames.Frame();
+        _frames.MoveGamepadStick(GamepadStick.Left, 0f, -0.8f).Frame();
+        Assert.True(_given.Held.Contains(GamepadButton.DpadUp));
+
+        // 0.55 is past the line letting go (0.35 of what is left after the dead zone) but short of the one pressing (0.5).
+        _frames.MoveGamepadStick(GamepadStick.Left, 0f, -0.55f).Frame();
+        Assert.True(_given.Held.Contains(GamepadButton.DpadUp));
+        _frames.MoveGamepadStick(GamepadStick.Left, 0f, -0.3f).Frame();
+        Assert.False(_given.Held.Contains(GamepadButton.DpadUp));
+    }
+
+    [Fact]
+    public void Nothing_is_given_on_the_frame_view_takes_the_pad_back()
+    {
+        _yield = true;
+        _frames.Frame();
+        _frames.PressGamepad(GamepadButton.View).Frame();
+        Assert.True(_given.IsGiven);
+        Assert.True(_given.State.IsDown(GamepadButton.View));
+
+        _frames.Frame(50);
+        Assert.Equal(1, _reclaims);
+        Assert.False(_given.IsGiven);
+    }
+
+    [Fact]
+    public void Whether_a_pad_is_connected_is_known_while_it_is_given_away()
+    {
+        _yield = true;
+        _frames.Frame();
+        Assert.False(_frames.Frame(ui => ui.Input.GamepadConnected));
+
+        _frames.PressGamepad(GamepadButton.B).Frame();
+        Assert.True(_frames.Frame(ui => ui.Input.GamepadConnected));
+
+        _frames.DisconnectGamepad().Frame();
+        Assert.False(_frames.Frame(ui => ui.Input.GamepadConnected));
+        Assert.False(_given.IsGiven);
+    }
+
+    [Fact]
+    public void A_pad_reads_at_rest_but_connected_once_the_app_goes_behind()
+    {
+        _yield = true;
+        _frames.Frame();
+        _frames.PressGamepad(GamepadButton.B).MoveGamepadStick(GamepadStick.Left, 1f, 0f).Frame();
+        Assert.True(_given.State.IsDown(GamepadButton.B));
+
+        _frames.Background().Frame();
+        Assert.True(_given.IsGiven);
+        Assert.Equal(GamepadState.Connected(), _given.State);
+        Assert.True(_given.Held.IsEmpty);
     }
 
     [Fact]

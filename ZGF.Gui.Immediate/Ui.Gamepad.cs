@@ -1,6 +1,23 @@
 using ZGF.Desktop;
+using ZGF.Geometry;
 
 namespace ZGF.Gui.Immediate;
+
+/// <summary>
+/// The pad as <see cref="Ui.YieldGamepad"/> gives it away for a frame, which the UI does not see: <paramref name="State"/>
+/// as read, raw, with no dead zone; <paramref name="Held"/>, the buttons held as the UI would see them, the left stick's
+/// directions as the d-pad and the triggers past halfway, each let go of a little below where it pressed, as the UI's
+/// strokes are; and <paramref name="RightStick"/>, the right stick with its dead zone taken out, as
+/// <see cref="UiInput.GamepadScroll"/> would be. <see cref="None"/>, the default, while nothing is given away.
+/// </summary>
+public readonly record struct GivenGamepad(GamepadState State, GamepadButtons Held, PointF RightStick)
+{
+    /// <summary>No pad given away: none is, this frame, or none is connected.</summary>
+    public static GivenGamepad None => default;
+
+    /// <summary>Whether a pad is given away this frame.</summary>
+    public bool IsGiven => State.IsConnected;
+}
 
 public abstract partial class Ui
 {
@@ -33,11 +50,18 @@ public abstract partial class Ui
     /// <see cref="GamepadReclaimed"/> is true for that one frame, which sees the pad again, and calls to this are
     /// ignored until View is let go of, so a View still held does not give it away again at once.
     /// </summary>
-    public void YieldGamepad()
+    /// <returns>The pad given away this frame, for what it is given to to read; <see cref="GivenGamepad.None"/> on a frame
+    /// the UI still has it, as the first one asking, and the one taking it back.</returns>
+    public GivenGamepad YieldGamepad()
     {
         if (!_reclaimHeld)
             _yieldAsked = true;
+        return _input.GamepadWithheld ? _input.GamepadUnderneath : GivenGamepad.None;
     }
+
+    /// <summary>Whether the frame last begun gave the pad away, so the host draws a frame whenever the pad changes at all,
+    /// for what it is given to, rather than only when the UI would act on it.</summary>
+    internal bool GamepadGivenAway => _input.GamepadWithheld;
 
     /// <summary>True for the one frame in which View, held 0.75 s while the pad was given away
     /// (<see cref="YieldGamepad"/>), took it back; the app decides what that does, such as moving focus out of
