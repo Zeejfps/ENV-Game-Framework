@@ -208,12 +208,27 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
             _app.Startup(this);
             RunUntilClosed();
             _automation?.Shutdown();
+            HideOnClose();
             _app.Shutdown(this);
         }
         finally
         {
             Close();
         }
+    }
+
+    /// <summary>Takes the closed window off the screen before the app shuts down, with its dialog windows and popups, so
+    /// closing is felt at once however long that takes, keeping the bounds it was left at for <see cref="WindowBounds"/>.</summary>
+    private void HideOnClose()
+    {
+        _closedBounds = WindowBounds;
+        if (_automation != null)
+            return;
+        foreach (var popup in _popups)
+            popup.Surface.Window.Hide();
+        foreach (var dialog in _windows)
+            dialog.Window.Hide();
+        _window.Hide();
     }
 
     private void RunUntilClosed()
@@ -239,7 +254,11 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
         Invalidate();
     }
 
-    public WindowBounds WindowBounds => new(_normalBounds.X, _normalBounds.Y, _normalBounds.Width, _normalBounds.Height, _window.IsMaximized);
+    public WindowBounds WindowBounds =>
+        _closedBounds ?? new(_normalBounds.X, _normalBounds.Y, _normalBounds.Width, _normalBounds.Height, _window.IsMaximized);
+
+    /// <summary>The bounds the window was left at as it closed, from when it is hidden for the app's shutdown.</summary>
+    private WindowBounds? _closedBounds;
 
     /// <summary>Whether the window, opened hidden, is to be maximized as it is first shown.</summary>
     private bool _maximizeOnShow;
