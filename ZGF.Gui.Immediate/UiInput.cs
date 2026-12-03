@@ -34,6 +34,38 @@ public readonly struct KeyStrokes
     public ReadOnlySpan<KeyStroke>.Enumerator GetEnumerator() => AsSpan().GetEnumerator();
 }
 
+/// <summary>A gamepad button going down, or repeating while held, as <see cref="UiInput.Gamepad"/> lists it.</summary>
+public readonly record struct GamepadStroke(GamepadButton Button, bool IsRepeat);
+
+/// <summary>This frame's gamepad strokes, in order. <c>foreach</c> over it allocates nothing.</summary>
+public readonly struct GamepadStrokes
+{
+    private readonly List<GamepadStroke> _strokes;
+
+    internal GamepadStrokes(List<GamepadStroke> strokes) => _strokes = strokes;
+
+    public int Count => _strokes.Count;
+
+    public GamepadStroke this[int index] => _strokes[index];
+
+    public ReadOnlySpan<GamepadStroke> AsSpan() => CollectionsMarshal.AsSpan(_strokes);
+
+    public ReadOnlySpan<GamepadStroke>.Enumerator GetEnumerator() => AsSpan().GetEnumerator();
+}
+
+/// <summary>What the user last worked the app with, as <see cref="UiInput.LastDevice"/> says.</summary>
+public enum InputDevice
+{
+    /// <summary>A mouse, trackpad or pen: pressed, moved or scrolled.</summary>
+    Pointer,
+
+    /// <summary>A key pressed, or text typed.</summary>
+    Keyboard,
+
+    /// <summary>A gamepad's button pressed, or a stick moved past its dead zone.</summary>
+    Gamepad,
+}
+
 /// <summary>Everything that happened since the previous frame, plus the held state that carries
 /// across frames. Coordinates are UI points, origin top-left.</summary>
 public sealed class UiInput
@@ -48,6 +80,9 @@ public sealed class UiInput
     private readonly List<KeyStroke> _releasedKeys = new();
     private readonly StringBuilder _text = new();
     private readonly List<string> _droppedFiles = new();
+    private readonly List<GamepadStroke> _gamepad = new();
+    private readonly List<GamepadStroke> _releasedGamepad = new();
+    private GamepadButtons _gamepadDown;
 
     public PointF Pointer { get; private set; } = Offscreen;
 
@@ -90,6 +125,28 @@ public sealed class UiInput
     /// widgets want only <see cref="Keys"/>.</summary>
     public KeyStrokes ReleasedKeys => new(_releasedKeys);
     public bool HasEvents { get; private set; }
+
+    /// <summary>This frame's gamepad presses and repeats, in order: a button going down, and the d-pad (the left stick's
+    /// included), bumpers and triggers repeating while held. Every pad connected counts as one.</summary>
+    public GamepadStrokes Gamepad => new(_gamepad);
+
+    /// <summary>This frame's gamepad releases, in order; most widgets want only <see cref="Gamepad"/>.</summary>
+    public GamepadStrokes ReleasedGamepad => new(_releasedGamepad);
+
+    /// <summary>Where the right stick points, each axis from -1 to 1 (Y down), its dead zone taken out: what scrolls.
+    /// Held across frames while the stick is; zero at rest, and while the pad is given away
+    /// (<see cref="Ui.YieldGamepad"/>).</summary>
+    public PointF GamepadScroll => GamepadWithheld ? default : _gamepadScroll;
+
+    private PointF _gamepadScroll;
+
+    /// <summary>Whether this frame's gamepad input is kept from the UI, as <see cref="Ui.YieldGamepad"/> asks: no
+    /// strokes, nothing held and the stick at rest, though <see cref="LastDevice"/> still follows the pad.</summary>
+    internal bool GamepadWithheld { get; private set; }
+
+    /// <summary>Whichever of the pointer, the keyboard and a gamepad was used last, carried across frames: for showing
+    /// what suits it, such as a focus ring while the pointer is not in use.</summary>
+    public InputDevice LastDevice { get; private set; }
 
     /// <summary>The IME composition in flight, kept across frames until the platform replaces or
     /// ends it. It is not entered text: what the user commits arrives on <see cref="Text"/>.</summary>
@@ -167,6 +224,76 @@ public sealed class UiInput
     /// the input afterwards sees it; the strokes after it move down one.</summary>
     public void TakeKeyAt(int index) => _keys.RemoveAt(index);
 
+    /// <summary>Removes the gamepad stroke at <paramref name="index"/> of <see cref="Gamepad"/>, so nothing that
+    /// reads the input afterwards sees it; the strokes after it move down one.</summary>
+    public void TakeGamepadAt(int index) => _gamepad.RemoveAt(index);
+
+    /// <summary>Whether gamepad <paramref name="button"/> is held down. Every pad connected counts as one.</summary>
+    public bool IsGamepadDown(GamepadButton button) => !GamepadWithheld && _gamepadDown.Contains(button);
+
+    /// <summary>Whether gamepad <paramref name="button"/> went down or repeated this frame.</summary>
+    public bool IsGamepadPressed(GamepadButton button)
+    {
+        foreach (var stroke in _gamepad)
+        {
+            if (stroke.Button == button)
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>Whether gamepad <paramref name="button"/> went down or repeated this frame; removes its strokes, so
+    /// nothing that reads the input afterwards sees them. Don't call it while iterating <see cref="Gamepad"/>.</summary>
+    public bool TakeGamepad(GamepadButton button)
+    {
+        var taken = false;
+        for (var i = _gamepad.Count - 1; i >= 0; i--)
+        {
+            if (_gamepad[i].Button != button) continue;
+            _gamepad.RemoveAt(i);
+            taken = true;
+        }
+        return taken;
+    }
+
+    /// <summary>Whether the user asked to activate what has focus this frame: Enter, Space or a gamepad's A. Takes
+    /// them all, as <see cref="TakeKey"/> does. A widget that takes text keeps Space as a character and Enter as its
+    /// own, and does not ask.</summary>
+    public bool TakeActivate()
+    {
+        var enter = TakeKey(KeyboardKey.Enter);
+        var space = TakeKey(KeyboardKey.Space);
+        var a = TakeGamepad(GamepadButton.A);
+        return enter || space || a;
+    }
+
+    /// <summary>Whether the user asked to back out this frame: Escape or a gamepad's B. Takes them both, as
+    /// <see cref="TakeKey"/> does. A widget that takes text asks for Escape alone.</summary>
+    public bool TakeCancel()
+    {
+        var escape = TakeKey(KeyboardKey.Escape);
+        var b = TakeGamepad(GamepadButton.B);
+        return escape || b;
+    }
+
+    /// <summary>Whether the user asked for the context menu of what has focus this frame, without the pointer: the
+    /// keyboard's menu key, Shift+F10, or a gamepad's Menu. Takes them, leaving F10 without Shift.</summary>
+    public bool TakeContextMenuKeys()
+    {
+        var taken = false;
+        for (var i = _keys.Count - 1; i >= 0; i--)
+        {
+            if (!IsContextMenuKey(_keys[i])) continue;
+            _keys.RemoveAt(i);
+            taken = true;
+        }
+        var menu = TakeGamepad(GamepadButton.Menu);
+        return taken || menu;
+    }
+
+    private static bool IsContextMenuKey(KeyStroke stroke) =>
+        stroke.Key == KeyboardKey.Menu || (stroke.Key == KeyboardKey.F10 && (stroke.Modifiers & KeyModifiers.Shift) != 0);
+
     internal static PointF Offscreen => new(float.MinValue, float.MinValue);
 
     internal void MovePointer(PointF point)
@@ -175,6 +302,8 @@ public sealed class UiInput
         if (Pointer != Offscreen && point != Offscreen)
             PointerMotion = new PointF(PointerMotion.X + point.X - Pointer.X, PointerMotion.Y + point.Y - Pointer.Y);
         Pointer = point;
+        if (point != Offscreen)
+            LastDevice = InputDevice.Pointer;
         HasEvents = true;
     }
 
@@ -193,6 +322,7 @@ public sealed class UiInput
         {
             _down[glfwButton] = true;
             _pressed[glfwButton] = true;
+            LastDevice = InputDevice.Pointer;
         }
         else if (action == InputAction.Release)
         {
@@ -206,9 +336,69 @@ public sealed class UiInput
     {
         Modifiers = modifiers;
         if (action == InputAction.Release)
+        {
             _releasedKeys.Add(new KeyStroke(key, false, modifiers));
+        }
         else
+        {
             _keys.Add(new KeyStroke(key, action == InputAction.Repeat, modifiers));
+            LastDevice = InputDevice.Keyboard;
+        }
+        HasEvents = true;
+    }
+
+    /// <summary>Gamepad <paramref name="button"/> went down, repeated or came up; a press or release that changes
+    /// nothing held is dropped.</summary>
+    internal void GamepadAction(GamepadButton button, InputAction action)
+    {
+        switch (action)
+        {
+            case InputAction.Press:
+                if (_gamepadDown.Contains(button)) return;
+                _gamepadDown = _gamepadDown.With(button);
+                _gamepad.Add(new GamepadStroke(button, false));
+                break;
+            case InputAction.Repeat:
+                if (!_gamepadDown.Contains(button)) return;
+                _gamepad.Add(new GamepadStroke(button, true));
+                break;
+            case InputAction.Release:
+                if (!_gamepadDown.Contains(button)) return;
+                _gamepadDown = _gamepadDown.Without(button);
+                _releasedGamepad.Add(new GamepadStroke(button, false));
+                HasEvents = true;
+                return;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(action), action, "Not an input action.");
+        }
+        LastDevice = InputDevice.Gamepad;
+        HasEvents = true;
+    }
+
+    /// <summary>The right stick now points at <paramref name="scroll"/>, its dead zone taken out.</summary>
+    internal void ScrollGamepad(PointF scroll)
+    {
+        if (scroll != default)
+            UseGamepad();
+        if (_gamepadScroll == scroll) return;
+        _gamepadScroll = scroll;
+        HasEvents = true;
+    }
+
+    /// <summary>Keeps this frame's gamepad input from the UI: its strokes go, and what is held and the stick read as
+    /// at rest. What is held is kept underneath, so the next frame carries it on and releases still match.</summary>
+    internal void WithholdGamepad()
+    {
+        _gamepad.Clear();
+        _releasedGamepad.Clear();
+        GamepadWithheld = true;
+    }
+
+    /// <summary>A gamepad was used without a stroke, as a stick moved past its dead zone.</summary>
+    internal void UseGamepad()
+    {
+        if (LastDevice == InputDevice.Gamepad) return;
+        LastDevice = InputDevice.Gamepad;
         HasEvents = true;
     }
 
@@ -218,6 +408,7 @@ public sealed class UiInput
         Span<char> units = stackalloc char[2];
         var count = new Rune(codePoint).EncodeToUtf16(units);
         _text.Append(units[..count]);
+        LastDevice = InputDevice.Keyboard;
         HasEvents = true;
     }
 
@@ -240,12 +431,14 @@ public sealed class UiInput
         ScrollCoasting = coast && (!_scrolled || ScrollCoasting);
         _scrolled = true;
         _lastScrollCoasted = coast;
+        LastDevice = InputDevice.Pointer;
         HasEvents = true;
     }
 
     internal void Pinch(double magnification)
     {
         Magnify += (float)magnification;
+        LastDevice = InputDevice.Pointer;
         HasEvents = true;
     }
 
@@ -317,6 +510,7 @@ public sealed class UiInput
         IsForeground = source.IsForeground;
         IsMinimized = source.IsMinimized;
         PopupsDismissed = source.PopupsDismissed;
+        LastDevice = source.LastDevice;
         HasEvents = source.HasEvents;
     }
 
@@ -346,6 +540,10 @@ public sealed class UiInput
         Array.Clear(_cancelled);
         ClearKeysTextAndDrops();
         Composition = previous.Composition;
+        _gamepadDown = previous._gamepadDown;
+        _gamepadScroll = previous._gamepadScroll;
+        GamepadWithheld = false;
+        LastDevice = previous.LastDevice;
         Pointer = previous.Pointer;
         PointerMotion = default;
         PointerLocked = previous.PointerLocked;
@@ -363,11 +561,17 @@ public sealed class UiInput
         HasEvents = false;
     }
 
+    /// <summary>Clears what only the focus takes: keys, text, drops and the gamepad, whose strokes, held buttons and
+    /// stick go where focus is.</summary>
     private void ClearKeysTextAndDrops()
     {
         _droppedFiles.Clear();
         _keys.Clear();
         _releasedKeys.Clear();
+        _gamepad.Clear();
+        _releasedGamepad.Clear();
+        _gamepadDown = GamepadButtons.None;
+        _gamepadScroll = default;
         _text.Clear();
         Text = "";
         Composition = PreeditText.Empty;

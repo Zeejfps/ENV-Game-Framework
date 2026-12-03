@@ -64,9 +64,7 @@ public abstract partial class Ui
     private bool _focusClaimed;
     private bool _focusTakesText;
     private bool _focusVisible;
-    private readonly List<(int Id, bool TakesText)> _tabStops = new();
-    private int _deferredTab;
-    private long _deferredTabFrame;
+    private readonly List<TabStopEntry> _tabStops = new();
     private readonly int[] _pressTargets = new int[UiInput.ButtonCount];
     private int _lastPressTarget;
     private double _lastPressTime = double.NegativeInfinity;
@@ -120,8 +118,8 @@ public abstract partial class Ui
     /// stand down.</summary>
     public bool WantsTextInput => _focused != 0 && _focusTakesText;
 
-    /// <summary>True while focus was last moved by the keyboard — Tab, or a shortcut — rather than
-    /// a press, so the widget holding it should draw <see cref="UiTheme.FocusRing"/>.</summary>
+    /// <summary>True while focus was last moved by the keyboard or a gamepad — Tab, a shortcut, a button — rather
+    /// than a press, so the widget holding it should draw <see cref="UiTheme.FocusRing"/>.</summary>
     public bool FocusVisible => _focused != 0 && _focusVisible;
 
     public string ClipboardText
@@ -440,6 +438,8 @@ public abstract partial class Ui
         _focusSeen = false;
         _focusClaimed = false;
         _tabStops.Clear();
+        _focusGroups.Clear();
+        BeginGamepad(input);
         BeginIme();
         BeginTitleBar();
         BeginWindowState();
@@ -506,6 +506,7 @@ public abstract partial class Ui
             _focused = 0;
         TraverseFocus();
         EndLayers();
+        EndFocus();
         EndSemantics();
         EndIme();
         EndIconImages();
@@ -713,15 +714,34 @@ public abstract partial class Ui
 
     public void ClearFocus() => _focused = 0;
 
+    /// <summary>Whether the context menu of the element with <paramref name="id"/> was asked for this frame, and where
+    /// to open it: at the pointer when it was right-clicked, as <see cref="Interaction.ClickedWith"/> tells a click;
+    /// under the element's start when it holds focus and the keyboard's menu key, Shift+F10 or a gamepad's Menu was
+    /// pressed, which this takes. Null when not asked. Record the element with <paramref name="id"/>, as for
+    /// <see cref="Interact(int)"/>.</summary>
+    public PointF? ContextMenuAsked(int id)
+    {
+        var input = Input;
+        var right = (int)PointerButton.Right;
+        if (IsHovered(id) && _pressTargets[right] == id && input.WasReleased(PointerButton.Right) && !input.WasCancelled(PointerButton.Right))
+            return input.Pointer;
+        if (_focused != id || !input.TakeContextMenuKeys())
+            return null;
+        // Focus is kept only by an element recorded each frame, so it was laid out last frame but on the first.
+        return TryGetRect(id, out var rect) ? new PointF(rect.X, rect.Bottom) : default;
+    }
+
     /// <summary>Puts <paramref name="id"/> in this frame's Tab order, the order stops are recorded
     /// in, and answers <see cref="HasFocus"/>. Tab and Shift+Tab left over once the frame is recorded
-    /// move focus to the next or previous stop of the topmost <see cref="Layer"/>; a widget that
-    /// wants Tab for itself takes the key first. <paramref name="takesText"/> is as for
-    /// <see cref="Focus"/>.</summary>
+    /// move focus to the next or previous stop of the topmost <see cref="Layer"/>, and a gamepad's d-pad
+    /// (or left stick) to the nearest stop that way, by where each was laid out this frame; a widget that
+    /// wants Tab or a direction for itself takes the key or the stroke first. A stop is in the
+    /// <see cref="FocusGroup(int)"/> it is recorded in, and focus moved to it scrolls every scroll it is
+    /// recorded in to show it. <paramref name="takesText"/> is as for <see cref="Focus"/>.</summary>
     public bool TabStop(int id, bool takesText = false)
     {
         if (_block == InputBlock.None)
-            _tabStops.Add((id, takesText));
+            _tabStops.Add(new TabStopEntry(id, takesText, _open.Peek(), _focusGroups.Count > 0 ? _focusGroups.Peek() : 0));
         return HasFocus(id);
     }
 
@@ -730,8 +750,23 @@ public abstract partial class Ui
     /// focus back, so a menu closing on Tab hands it on from where it was opened.</summary>
     public void MoveFocus(int direction)
     {
-        _deferredTab = Math.Sign(direction);
-        _deferredTabFrame = _frame;
+        _deferredMove = direction switch
+        {
+            < 0 => FocusMove.Back,
+            > 0 => FocusMove.Forward,
+            _ => null,
+        };
+        _deferredMoveFrame = _frame;
+        RequestUpdate();
+    }
+
+    /// <summary>Moves focus to the nearest stop in <paramref name="direction"/>, as the d-pad would, or with nothing
+    /// focused to the first stop that shows, at the same time <see cref="MoveFocus(int)"/> would move it; nothing
+    /// that way leaves focus where it is.</summary>
+    public void MoveFocus(FocusDirection direction)
+    {
+        _deferredMove = FocusMove.TowardOf(direction);
+        _deferredMoveFrame = _frame;
         RequestUpdate();
     }
 
@@ -746,40 +781,38 @@ public abstract partial class Ui
         if (direction != 0 && _tabStops.Count > 0)
         {
             _input.TakeKey(KeyboardKey.Tab);
-            _deferredTab = 0;
+            _deferredMove = null;
+            _entryAsked = false;
             StepFocus(direction);
             return;
         }
-        if (_deferredTab == 0) return;
-        if (_tabStops.Count > 0 && _frame > _deferredTabFrame)
+        if (TraverseByGamepad())
         {
-            StepFocus(_deferredTab);
-            _deferredTab = 0;
+            _deferredMove = null;
+            return;
         }
-        else if (_frame == _deferredTabFrame || LayersChanged())
+        if (_deferredMove == null) return;
+        if (_tabStops.Count > 0 && _frame > _deferredMoveFrame)
+        {
+            Make(_deferredMove);
+            _deferredMove = null;
+        }
+        else if (_frame == _deferredMoveFrame || LayersChanged())
         {
             RequestUpdate();
         }
         else
         {
-            _deferredTab = 0;
+            _deferredMove = null;
         }
     }
 
     private void StepFocus(int direction)
     {
-        var at = -1;
-        for (var i = 0; i < _tabStops.Count; i++)
-        {
-            if (_tabStops[i].Id != _focused) continue;
-            at = i;
-            break;
-        }
+        var at = IndexOfStop(_focused);
         var count = _tabStops.Count;
         var next = at < 0 ? (direction > 0 ? 0 : count - 1) : (at + direction + count) % count;
-        (_focused, _focusTakesText) = _tabStops[next];
-        _focusVisible = true;
-        RequestUpdate();
+        FocusStop(next);
     }
 
     /// <summary>Width of <paramref name="text"/> as <see cref="Text"/> draws it. A null
@@ -968,5 +1001,6 @@ public abstract partial class Ui
         }
         foreach (var id in _expiredStates)
             _states.Remove(id);
+        PruneFocusGroups();
     }
 }

@@ -34,6 +34,8 @@ internal sealed class FrameDriver<TState> where TState : class, IUiState
     private readonly Ui<TState> _ui;
     private readonly UiSynchronizationContext _context;
     private readonly FrameReadiness _readiness;
+    private readonly GamepadPoller _gamepad = new();
+    private GamepadState _gamepadState;
     private UiInput _frame = new();
     private UiInput _pending = new();
 
@@ -160,14 +162,35 @@ internal sealed class FrameDriver<TState> where TState : class, IUiState
 
     public void DismissPopups() => _pending.DismissPopups();
 
-    public void SetForeground(bool foreground) => _pending.SetForeground(foreground);
+    public void SetForeground(bool foreground)
+    {
+        _pending.SetForeground(foreground);
+        if (!foreground)
+            _gamepad.ReleaseAll(_pending);
+    }
 
     public void Minimized(bool minimized) => _pending.SetMinimized(minimized);
 
     public void LoseFocus()
     {
         _pending.ReleaseAll();
+        _gamepad.ReleaseAll(_pending);
         _pending.DismissPopups();
+    }
+
+    /// <summary>The scripted pad changes as <paramref name="change"/> says, read at once into the next frame's input.</summary>
+    public void ChangeGamepad(Func<GamepadState, GamepadState> change)
+    {
+        _gamepadState = change(_gamepadState);
+        ReadGamepad(RealTime);
+    }
+
+    /// <summary>Reads the scripted pad at <paramref name="now"/>, as the host reads a real one, only while the app is
+    /// in front.</summary>
+    private void ReadGamepad(double now)
+    {
+        if (_pending.IsForeground)
+            _gamepad.Read(_gamepadState, now, _pending);
     }
 
     public void Key(KeyboardKey key, KeyModifiers modifiers) => _pending.Key(key, InputAction.Press, modifiers);
@@ -367,6 +390,7 @@ internal sealed class FrameDriver<TState> where TState : class, IUiState
     {
         _readiness.BeginFrame();
         BeforeFrame?.Invoke();
+        ReadGamepad(RealTime + deltaTime);
         (_frame, _pending) = (_pending, _frame);
         _frame.Seal();
         _pending.BeginAfter(_frame);

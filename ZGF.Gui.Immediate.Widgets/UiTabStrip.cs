@@ -13,13 +13,15 @@ public readonly record struct TabResult(bool Selected, bool Closed)
     /// <see cref="Ui.BeginDrag"/>. Only for a tab recorded as draggable.</summary>
     public bool Dragged { get; init; }
 
-    /// <summary>The tab was right-clicked: the cue to open its context menu at <see cref="ContextMenuAt"/>.</summary>
+    /// <summary>The tab was right-clicked, or asked for its menu by key or gamepad while focused, as
+    /// <see cref="Ui.ContextMenuAsked"/> tells: the cue to open its context menu at <see cref="ContextMenuAt"/>.</summary>
     public bool ContextMenuRequested { get; init; }
 
     /// <summary>The tab was double-clicked.</summary>
     public bool DoubleClicked { get; init; }
 
-    /// <summary>Where the pointer was when <see cref="ContextMenuRequested"/>.</summary>
+    /// <summary>Where to open the menu when <see cref="ContextMenuRequested"/>: where the pointer was, or under the tab
+    /// when asked without it.</summary>
     public PointF ContextMenuAt { get; init; }
 }
 
@@ -245,12 +247,13 @@ public static partial class UiWidgets
         if (tooltip != null)
             ui.Tooltip(tab.Id, tooltip);
         var closed = closable && (tab.ClickedWith(PointerButton.Middle) || close?.Activated == true);
+        var menuAt = ui.ContextMenuAsked(tab.Id);
         return new TabResult((tab.Pressed || picked) && !selected, closed)
         {
             Id = tab.Id,
             Dragged = draggable && ui.ShouldBeginDrag(tab),
-            ContextMenuRequested = tab.ClickedWith(PointerButton.Right),
-            ContextMenuAt = ui.Input.Pointer,
+            ContextMenuRequested = menuAt != null,
+            ContextMenuAt = menuAt ?? ui.Input.Pointer,
             DoubleClicked = tab.DoubleClicked,
         };
     }

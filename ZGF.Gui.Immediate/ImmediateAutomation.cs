@@ -58,6 +58,8 @@ public sealed class ImmediateAutomation
     private readonly ConcurrentQueue<IQueuedCall> _calls = new();
     private readonly object _closeGate = new();
     private readonly List<AutomationEffect> _effects = new();
+    private readonly GamepadPoller _gamepad = new();
+    private GamepadState _gamepadState;
     private bool _closed;
 
     internal ImmediateAutomation(AutomationOptions options, IAutomatedHost host, int uiThread, Action wakeLoop)
@@ -133,6 +135,37 @@ public sealed class ImmediateAutomation
         Frame(0.0);
     }, FrameReadiness.Deadline(timeout));
 
+    /// <summary>Gamepad <paramref name="button"/> goes down, from the next frame, connecting a pad if none is; one that
+    /// repeats then repeats as the clock moves, as a held button does.</summary>
+    public void GamepadDown(GamepadButton button, CancellationToken cancel = default) =>
+        FeedGamepad(state => state.WithButton(button, true), cancel);
+
+    /// <summary>Gamepad <paramref name="button"/> comes up, from the next frame.</summary>
+    public void GamepadUp(GamepadButton button, CancellationToken cancel = default) =>
+        FeedGamepad(state => state.WithButton(button, false), cancel);
+
+    /// <summary>Gamepad <paramref name="stick"/> leans to <paramref name="x"/>, <paramref name="y"/>, each from -1 to 1 (Y
+    /// down), from the next frame and until moved again: the left stick as the d-pad, the right stick scrolling.</summary>
+    public void MoveGamepadStick(GamepadStick stick, float x, float y, CancellationToken cancel = default) =>
+        FeedGamepad(state => state.WithStick(stick, x, y), cancel);
+
+    /// <summary>The gamepad is unplugged: whatever it held comes up.</summary>
+    public void DisconnectGamepad(CancellationToken cancel = default) => FeedGamepad(static _ => GamepadState.Disconnected, cancel);
+
+    private void FeedGamepad(Func<GamepadState, GamepadState> change, CancellationToken cancel) => Feed(input =>
+    {
+        _gamepadState = change(_gamepadState);
+        ReadGamepad(input);
+    }, cancel);
+
+    /// <summary>Reads the scripted pad into <paramref name="input"/> at the virtual clock, as the host reads a real one,
+    /// only while the app is in front.</summary>
+    private void ReadGamepad(UiInput input)
+    {
+        if (input.IsForeground)
+            _gamepad.Read(_gamepadState, Now, input);
+    }
+
     /// <summary>Commits <paramref name="text"/> as typed characters.</summary>
     public void Type(string text, CancellationToken cancel = default) => Feed(input =>
     {
@@ -148,12 +181,14 @@ public sealed class ImmediateAutomation
     /// <summary>Files dragged from the OS file manager are dropped where the pointer is.</summary>
     public void DropFiles(params string[] paths) => Feed(input => input.DropFiles(paths));
 
-    /// <summary>The app comes to the front, or another app takes it: held buttons then come up and popups close.</summary>
+    /// <summary>The app comes to the front, or another app takes it: held buttons, the gamepad's included, then come up
+    /// and popups close.</summary>
     public void SetForeground(bool foreground) => Feed(input =>
     {
         input.SetForeground(foreground);
         if (foreground) return;
         input.ReleaseAll();
+        _gamepad.ReleaseAll(input);
         input.DismissPopups();
     });
 
@@ -345,6 +380,7 @@ public sealed class ImmediateAutomation
         Now += step;
         FrameStep = (float)step;
         _readiness.AdvanceTo(Now);
+        ReadGamepad(_host.Input);
         _host.RunFrame();
         _readiness.EndFrame(_host.Ui);
     }

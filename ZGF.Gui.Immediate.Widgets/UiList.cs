@@ -85,10 +85,10 @@ public readonly struct ListScope : IDisposable
     /// <summary>The selected row, or -1.</summary>
     public int Index => _frame.Selection.Index;
 
-    /// <summary>Enter, or a double-click on a row, asked to act on the selected row.</summary>
+    /// <summary>Enter, a gamepad's A, or a double-click on a row, asked to act on the selected row.</summary>
     public bool Activated => _frame.Activated && _frame.Selection.HasSelection;
 
-    /// <summary>A right-click on a row, or the Menu key, asked for a context menu at
+    /// <summary>A right-click on a row, or the Menu key or a gamepad's Menu, asked for a context menu at
     /// <see cref="ContextMenuAt"/> for the selected row.</summary>
     public bool ContextMenuRequested => _frame.ContextMenu && _frame.Selection.HasSelection;
 
@@ -184,7 +184,7 @@ public readonly struct ListScope<TKey> : IDisposable where TKey : notnull
     /// <summary>Whether the list held keyboard focus when it was opened.</summary>
     public bool Focused => _frame.Focused;
 
-    /// <summary>Enter, or a double-click on a row, asked to act on the picked-out rows.</summary>
+    /// <summary>Enter, a gamepad's A, or a double-click on a row, asked to act on the picked-out rows.</summary>
     public bool Activated => _frame.Activated && _frame.Selection.Count > 0;
 
     /// <summary>
@@ -303,7 +303,8 @@ public static partial class UiWidgets
     /// <paramref name="rowHeight"/> tall, the theme's by default, as a <see cref="ListArea"/>, one row
     /// of which <paramref name="selection"/> selects. While focused, and unless <paramref name="keys"/>
     /// is false, <see cref="ApplyListKey"/> moves the selection, Enter activates it, and the Menu key or
-    /// Shift+F10 asks for a context menu under it. Record each row in view with
+    /// Shift+F10 asks for a context menu under it; a gamepad's d-pad Up and Down move it too, but are left at the
+    /// first and last row, so focus can leave the list that way, and A and Menu are Enter and the Menu key. Record each row in view with
     /// <see cref="ListScope.Row"/>. The selection scrolls into view whenever it is selected, and is
     /// cleared when past the last row.
     /// </summary>
@@ -389,7 +390,46 @@ public static partial class UiWidgets
             if (stroke.Key == KeyboardKey.Enter)
                 frame.Activated = true;
         }
+        var index = frame.Selection.IndexOfCurrent(frame.Order);
+        var before = index;
+        TakeListDpad(ui, ref index, frame.Order.Count);
+        if (index != before)
+            frame.Selection.MoveTo(index, false, frame.Order);
+        if (ui.Input.TakeGamepad(GamepadButton.A))
+            frame.Activated = true;
     }
+
+    /// <summary>Moves <paramref name="index"/> among <paramref name="count"/> rows for each of this frame's d-pad Up
+    /// and Down strokes, as the arrow keys move it, taking those that move it. One at the first or last row is left,
+    /// so focus can leave the list that way, as is Left and Right.</summary>
+    internal static void TakeListDpad(Ui ui, ref int index, int count)
+    {
+        var strokes = ui.Input.Gamepad;
+        var i = 0;
+        while (i < strokes.Count)
+        {
+            var stroke = strokes[i];
+            var key = VerticalArrowOf(stroke.Button);
+            var before = index;
+            if (key != null && ApplyListKey(new KeyStroke(key.Value, stroke.IsRepeat, KeyModifiers.None), ref index, count, 1) && index != before)
+                ui.Input.TakeGamepadAt(i);
+            else
+                i++;
+        }
+    }
+
+    /// <summary>The arrow key a d-pad direction stands for in a list or tree, or null for any other button.</summary>
+    internal static KeyboardKey? ArrowOf(GamepadButton button) => button switch
+    {
+        GamepadButton.DpadUp => KeyboardKey.UpArrow,
+        GamepadButton.DpadDown => KeyboardKey.DownArrow,
+        GamepadButton.DpadLeft => KeyboardKey.LeftArrow,
+        GamepadButton.DpadRight => KeyboardKey.RightArrow,
+        _ => null,
+    };
+
+    private static KeyboardKey? VerticalArrowOf(GamepadButton button) =>
+        button is GamepadButton.DpadUp or GamepadButton.DpadDown ? ArrowOf(button) : null;
 
     /// <summary>Moves the current row of <paramref name="selection"/> among <paramref name="order"/>
     /// for <paramref name="stroke"/> as <see cref="ApplyListKey(KeyStroke, ref int, int, int)"/> moves
@@ -432,6 +472,14 @@ public static partial class UiWidgets
                 frame.ContextMenu = true;
                 frame.MenuAt = MenuPointUnder(ui, frame.SelectedRow);
             }
+        }
+        TakeListDpad(ui, ref index, frame.Count);
+        if (ui.Input.TakeGamepad(GamepadButton.A))
+            frame.Activated = true;
+        if (ui.Input.TakeGamepad(GamepadButton.Menu))
+        {
+            frame.ContextMenu = true;
+            frame.MenuAt = MenuPointUnder(ui, frame.SelectedRow);
         }
         if (index != frame.Selection.Index)
             frame.Selection.Select(index, frame.Count);

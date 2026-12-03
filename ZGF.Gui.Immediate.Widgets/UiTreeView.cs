@@ -298,55 +298,90 @@ public static partial class UiWidgets
     {
         foreach (var stroke in ui.Input.Keys)
         {
-            var count = state.Rows.Count;
-            if (count == 0) return;
-            var current = selection;
-            if (ApplyListKey(stroke, ref selection, count, page))
-            {
-                if (selection >= 0)
-                    selection = state.NodeRowNear(selection, selection < current ? -1 : 1);
-                if (selection < 0)
-                    selection = current;
-                if (selection != current)
-                    state.SelectAt(selection);
-                continue;
-            }
-            if ((stroke.Modifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Super)) != 0) continue;
-            switch (stroke.Key)
-            {
-                case KeyboardKey.LeftArrow when current >= 0:
-                    var node = state.Rows[current].Node;
-                    if (state.IsExpanded(node) && model.HasChildren(node))
-                    {
-                        state.Collapse(current);
-                        toggled = node;
-                        hasToggled = true;
-                    }
-                    else if (state.ParentIndex(current) is var parent and >= 0)
-                        selection = parent;
-                    break;
-                case KeyboardKey.RightArrow when current >= 0:
-                    var row = state.Rows[current];
-                    if (!model.HasChildren(row.Node)) break;
-                    if (!state.IsExpanded(row.Node))
-                    {
-                        state.Expand(current, model);
-                        toggled = row.Node;
-                        hasToggled = true;
-                    }
-                    else if (current + 1 < state.Rows.Count && state.Rows[current + 1].Depth > row.Depth && !state.Rows[current + 1].IsPlaceholder)
-                        selection = current + 1;
-                    break;
-                case KeyboardKey.Enter when current >= 0:
-                    activated = true;
-                    break;
-                case KeyboardKey.Menu when current >= 0:
-                case KeyboardKey.F10 when current >= 0 && (stroke.Modifiers & KeyModifiers.Shift) != 0:
-                    contextMenu = true;
-                    break;
-            }
-            if (selection != current && selection >= 0)
-                state.SelectAt(selection);
+            if (state.Rows.Count == 0) return;
+            TreeKey(state, model, page, stroke, ref selection, ref activated, ref contextMenu, ref toggled, ref hasToggled);
         }
+        if (state.Rows.Count == 0) return;
+        // The d-pad moves as the arrow keys do, but a direction that does nothing here is left, so focus can leave
+        // the tree that way: Up at the first row, Down at the last, Left at a collapsed root, Right at a leaf.
+        var strokes = ui.Input.Gamepad;
+        var i = 0;
+        while (i < strokes.Count)
+        {
+            var key = ArrowOf(strokes[i].Button);
+            if (key != null && TreeKey(state, model, page, new KeyStroke(key.Value, strokes[i].IsRepeat, KeyModifiers.None),
+                    ref selection, ref activated, ref contextMenu, ref toggled, ref hasToggled))
+                ui.Input.TakeGamepadAt(i);
+            else
+                i++;
+        }
+        if (selection < 0) return;
+        if (ui.Input.TakeGamepad(GamepadButton.A))
+            activated = true;
+        if (ui.Input.TakeGamepad(GamepadButton.Menu))
+            contextMenu = true;
+    }
+
+    /// <summary>Acts on <paramref name="stroke"/> as the tree does on a key, with at least one row. Whether it did
+    /// anything: moved the selection, expanded or collapsed a row, or asked to activate or for a menu.</summary>
+    private static bool TreeKey<TNode>(
+        TreeViewState<TNode> state, ITreeModel<TNode> model, int page, KeyStroke stroke,
+        ref int selection, ref bool activated, ref bool contextMenu, ref TNode? toggled, ref bool hasToggled)
+        where TNode : notnull
+    {
+        var count = state.Rows.Count;
+        var current = selection;
+        if (ApplyListKey(stroke, ref selection, count, page))
+        {
+            if (selection >= 0)
+                selection = state.NodeRowNear(selection, selection < current ? -1 : 1);
+            if (selection < 0)
+                selection = current;
+            if (selection != current)
+                state.SelectAt(selection);
+            return selection != current;
+        }
+        if ((stroke.Modifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Super)) != 0) return false;
+        var acted = false;
+        switch (stroke.Key)
+        {
+            case KeyboardKey.LeftArrow when current >= 0:
+                var node = state.Rows[current].Node;
+                if (state.IsExpanded(node) && model.HasChildren(node))
+                {
+                    state.Collapse(current);
+                    toggled = node;
+                    hasToggled = true;
+                    acted = true;
+                }
+                else if (state.ParentIndex(current) is var parent and >= 0)
+                    selection = parent;
+                break;
+            case KeyboardKey.RightArrow when current >= 0:
+                var row = state.Rows[current];
+                if (!model.HasChildren(row.Node)) break;
+                if (!state.IsExpanded(row.Node))
+                {
+                    state.Expand(current, model);
+                    toggled = row.Node;
+                    hasToggled = true;
+                    acted = true;
+                }
+                else if (current + 1 < state.Rows.Count && state.Rows[current + 1].Depth > row.Depth && !state.Rows[current + 1].IsPlaceholder)
+                    selection = current + 1;
+                break;
+            case KeyboardKey.Enter when current >= 0:
+                activated = true;
+                acted = true;
+                break;
+            case KeyboardKey.Menu when current >= 0:
+            case KeyboardKey.F10 when current >= 0 && (stroke.Modifiers & KeyModifiers.Shift) != 0:
+                contextMenu = true;
+                acted = true;
+                break;
+        }
+        if (selection != current && selection >= 0)
+            state.SelectAt(selection);
+        return acted || selection != current;
     }
 }

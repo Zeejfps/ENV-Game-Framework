@@ -336,6 +336,45 @@ public sealed class UiFrames<TState> where TState : class, IUiState
         return this;
     }
 
+    /// <summary>Gamepad <paramref name="button"/> goes down, connecting a pad if none is, and stays down until
+    /// <see cref="ReleaseGamepad"/>; one that repeats repeats as the clock moves.</summary>
+    public UiFrames<TState> PressGamepad(GamepadButton button)
+    {
+        _driver.ChangeGamepad(state => state.WithButton(button, true));
+        return this;
+    }
+
+    public UiFrames<TState> ReleaseGamepad(GamepadButton button)
+    {
+        _driver.ChangeGamepad(state => state.WithButton(button, false));
+        return this;
+    }
+
+    /// <summary>Gamepad <paramref name="button"/> goes down and comes up before the next frame.</summary>
+    public UiFrames<TState> TapGamepad(GamepadButton button) => PressGamepad(button).ReleaseGamepad(button);
+
+    /// <summary>Gamepad <paramref name="stick"/> leans to <paramref name="x"/>, <paramref name="y"/>, each from -1 to 1 (Y
+    /// down), until moved again: the left stick as the d-pad, the right stick scrolling.</summary>
+    public UiFrames<TState> MoveGamepadStick(GamepadStick stick, float x, float y)
+    {
+        _driver.ChangeGamepad(state => state.WithStick(stick, x, y));
+        return this;
+    }
+
+    /// <summary>The gamepad's triggers are pulled to <paramref name="left"/> and <paramref name="right"/>, from 0 to 1.</summary>
+    public UiFrames<TState> PullGamepadTriggers(float left, float right)
+    {
+        _driver.ChangeGamepad(state => state.WithTriggers(left, right));
+        return this;
+    }
+
+    /// <summary>The gamepad is unplugged: whatever it held comes up.</summary>
+    public UiFrames<TState> DisconnectGamepad()
+    {
+        _driver.ChangeGamepad(static _ => GamepadState.Disconnected);
+        return this;
+    }
+
     /// <summary>Presses <paramref name="shortcut"/>'s chords in turn, with the modifiers they take on
     /// the platform the tests run on.</summary>
     public UiFrames<TState> Key(Shortcut shortcut)

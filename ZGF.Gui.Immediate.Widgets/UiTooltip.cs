@@ -85,7 +85,7 @@ public static partial class UiWidgets
     /// <paramref name="shownPart"/>; dispose the scope either way. <paramref name="look"/> sizes,
     /// pads and aligns the popup, the theme's tooltip look when null. An interactive look keeps the
     /// tooltip open while the pointer is over it, and for a moment after it leaves the part so it
-    /// can get there, and closes it on Escape. Call it every frame the owner is recorded.</summary>
+    /// can get there, and closes it on Escape or a gamepad's B. Call it every frame the owner is recorded.</summary>
     public static Ui.Scope TooltipContent(this Ui ui, int owner, int part, UiRect anchor, out int shownPart, TooltipLook? look = null)
     {
         var key = 0;
@@ -204,13 +204,13 @@ public static partial class UiWidgets
         state.LeftAt = NotLeaving;
     }
 
-    /// <summary>Whether the tooltip was dismissed: by a press outside it, or by Escape while an
+    /// <summary>Whether the tooltip was dismissed: by a press outside it, or by Escape or a gamepad's B while an
     /// interactive one is shown. It stays dismissed until another part is rested on.</summary>
     private static bool IsDismissed(Ui ui, TooltipState state, TooltipLook look)
     {
         if (IsPressedOutside(ui, look))
             Dismiss(state);
-        if (look.Interactive && state.Shown && ui.Input.TakeKey(KeyboardKey.Escape))
+        if (look.Interactive && state.Shown && ui.Input.TakeCancel())
             Dismiss(state);
         return state.Suppressed;
     }

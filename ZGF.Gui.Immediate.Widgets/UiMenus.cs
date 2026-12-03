@@ -321,8 +321,8 @@ public static partial class UiWidgets
     /// <summary>A row of menu titles; each <see cref="Menu"/> recorded inside opens a dropdown.
     /// Once one is open, hovering another title switches to it, and pressing a title then
     /// releasing over an item picks it. While open, Up/Down/Home/End move through the items,
-    /// Enter or Space picks, Left/Right switch menus or open and close submenus, and Escape closes.
-    /// A press outside or a pick closes it, and keyboard focus returns to where it was. Dispose the
+    /// Enter or Space picks, Left/Right switch menus or open and close submenus, and Escape closes; a
+    /// gamepad's d-pad, A and B do as the arrows, Enter and Escape. A press outside or a pick closes it, and keyboard focus returns to where it was. Dispose the
     /// scope once its menus are recorded. Where the window system has a menu bar of its own
     /// (<see cref="Ui.SystemMenus"/>), the menus are recorded into it instead and nothing is drawn.</summary>
     public static Ui.Scope MenuBar(this Ui ui, string id, Box box = default)
@@ -777,12 +777,13 @@ public static partial class UiWidgets
         Background = highlighted ? theme.Selection : 0u,
     };
 
-    /// <summary>Acts on this frame's keys for <paramref name="menu"/>, which only reach it while it is
-    /// the topmost menu. Returns -1 or 1 when the user asked for the previous or next menu of a bar.</summary>
+    /// <summary>Acts on this frame's keys and gamepad strokes for <paramref name="menu"/>, which only reach it while it
+    /// is the topmost menu: the d-pad as the arrow keys, A as Enter, B as Escape. Returns -1 or 1 when the user asked
+    /// for the previous or next menu of a bar.</summary>
     private static int MenuKeys(Ui ui, MenuPopup menu, bool isSubMenu)
     {
         var input = ui.Input;
-        if (input.TakeKey(KeyboardKey.Escape))
+        if (input.TakeCancel())
         {
             if (isSubMenu)
                 CloseSubMenu(menu);
@@ -797,47 +798,21 @@ public static partial class UiWidgets
         foreach (var stroke in input.Keys)
         {
             if ((stroke.Modifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Super)) != 0) continue;
-            switch (stroke.Key)
-            {
-                case KeyboardKey.Tab:
-                    tab = (stroke.Modifiers & KeyModifiers.Shift) != 0 ? -1 : 1;
-                    break;
-                case KeyboardKey.DownArrow:
-                    menu.Highlight = menu.Step(menu.Highlight, 1);
-                    break;
-                case KeyboardKey.UpArrow:
-                    menu.Highlight = menu.Step(menu.Highlight, -1);
-                    break;
-                case KeyboardKey.Home:
-                    menu.Highlight = menu.Step(-1, 1);
-                    break;
-                case KeyboardKey.End:
-                    menu.Highlight = menu.Step(-1, -1);
-                    break;
-                case KeyboardKey.Enter:
-                case KeyboardKey.Space:
-                    if (!menu.IsEnabled(menu.Highlight)) break;
-                    if (menu.SubMenuAt(menu.Highlight))
-                        OpenSubMenuByKey(menu);
-                    else
-                        menu.PickIndex = menu.Highlight;
-                    break;
-                case KeyboardKey.RightArrow:
-                    if (menu.IsEnabled(menu.Highlight) && menu.SubMenuAt(menu.Highlight))
-                        OpenSubMenuByKey(menu);
-                    else if (!isSubMenu)
-                        switchTo = 1;
-                    break;
-                case KeyboardKey.LeftArrow:
-                    if (isSubMenu)
-                        CloseSubMenu(menu);
-                    else
-                        switchTo = -1;
-                    break;
-            }
+            if (stroke.Key == KeyboardKey.Tab)
+                tab = (stroke.Modifiers & KeyModifiers.Shift) != 0 ? -1 : 1;
+            else
+                ApplyMenuKey(menu, stroke.Key, isSubMenu, ref switchTo);
+        }
+        foreach (var stroke in input.Gamepad)
+        {
+            var key = MenuKeyOf(stroke.Button);
+            if (key != null)
+                ApplyMenuKey(menu, key.Value, isSubMenu, ref switchTo);
         }
         foreach (var key in MenuKeySet)
             input.TakeKey(key);
+        foreach (var button in MenuGamepadSet)
+            input.TakeGamepad(button);
         if (tab != 0)
         {
             menu.Close();
@@ -847,6 +822,63 @@ public static partial class UiWidgets
         if (menu.Highlight != highlight && menu.ItemId(menu.Highlight) is var item and not 0)
             ui.ScrollIntoView(menu.ScrollId, item);
         return switchTo;
+    }
+
+    private static readonly GamepadButton[] MenuGamepadSet =
+    [
+        GamepadButton.DpadDown, GamepadButton.DpadUp, GamepadButton.DpadRight, GamepadButton.DpadLeft, GamepadButton.A,
+    ];
+
+    /// <summary>The key a menu takes gamepad <paramref name="button"/> for, if any.</summary>
+    private static KeyboardKey? MenuKeyOf(GamepadButton button) => button switch
+    {
+        GamepadButton.DpadDown => KeyboardKey.DownArrow,
+        GamepadButton.DpadUp => KeyboardKey.UpArrow,
+        GamepadButton.DpadRight => KeyboardKey.RightArrow,
+        GamepadButton.DpadLeft => KeyboardKey.LeftArrow,
+        GamepadButton.A => KeyboardKey.Enter,
+        _ => null,
+    };
+
+    /// <summary>Moves <paramref name="menu"/>'s highlight, picks or opens and closes submenus for <paramref name="key"/>;
+    /// sets <paramref name="switchTo"/> when it asks for the previous or next menu of a bar.</summary>
+    private static void ApplyMenuKey(MenuPopup menu, KeyboardKey key, bool isSubMenu, ref int switchTo)
+    {
+        switch (key)
+        {
+            case KeyboardKey.DownArrow:
+                menu.Highlight = menu.Step(menu.Highlight, 1);
+                break;
+            case KeyboardKey.UpArrow:
+                menu.Highlight = menu.Step(menu.Highlight, -1);
+                break;
+            case KeyboardKey.Home:
+                menu.Highlight = menu.Step(-1, 1);
+                break;
+            case KeyboardKey.End:
+                menu.Highlight = menu.Step(-1, -1);
+                break;
+            case KeyboardKey.Enter:
+            case KeyboardKey.Space:
+                if (!menu.IsEnabled(menu.Highlight)) break;
+                if (menu.SubMenuAt(menu.Highlight))
+                    OpenSubMenuByKey(menu);
+                else
+                    menu.PickIndex = menu.Highlight;
+                break;
+            case KeyboardKey.RightArrow:
+                if (menu.IsEnabled(menu.Highlight) && menu.SubMenuAt(menu.Highlight))
+                    OpenSubMenuByKey(menu);
+                else if (!isSubMenu)
+                    switchTo = 1;
+                break;
+            case KeyboardKey.LeftArrow:
+                if (isSubMenu)
+                    CloseSubMenu(menu);
+                else
+                    switchTo = -1;
+                break;
+        }
     }
 
     private static void OpenSubMenuByKey(MenuPopup menu)

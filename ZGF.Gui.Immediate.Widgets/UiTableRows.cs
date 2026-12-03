@@ -178,6 +178,13 @@ public static partial class UiWidgets
             else
                 i++;
         }
+        var index = selection.IndexOfCurrent(order);
+        var before = index;
+        TakeListDpad(ui, ref index, order.Count);
+        if (index != before)
+            selection.MoveTo(index, false, order);
+        if (ui.Input.TakeGamepad(GamepadButton.A))
+            state.Activate(false);
     }
 
     private static bool ApplyScrollTableKey<TKey>(TableState state, KeyStroke stroke, MultiSelection<TKey> selection, IReadOnlyList<TKey> order,

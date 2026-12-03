@@ -4,6 +4,7 @@ using ZGF.Desktop;
 using ZGF.Gui.Hosting;
 using ZGF.Gui.Immediate.Widgets;
 using ZGF.Gui.Testing.Gpu;
+using ZGF.KeyboardModule;
 
 namespace ZGF.Gui.Immediate.Tests;
 
@@ -273,6 +274,29 @@ public sealed class AutomationModeTests
         Assert.Equal(((byte)0x20, (byte)0x60, (byte)0xA0, (byte)0xFF), after[after.Width - 2, after.Height - 2]);
         Assert.True(PixelsDiffer(before, after, Around(labelBefore.Bounds, label.Bounds), main.DpiScale), "The label's pixels did not change with its text.");
         watch.AssertNothingShownOrActivated();
+    }
+
+    [AutomatedHostFact]
+    public void A_gamepad_s_a_pressed_by_the_driver_activates_the_focused_button()
+    {
+        var app = new TestApp();
+        using var running = RunningHost.Start(app);
+        var automation = running.Automation;
+        automation.WaitUntilReady(Timeout);
+        automation.KeyDown(KeyboardKey.Tab);
+        automation.KeyUp(KeyboardKey.Tab);
+        automation.Step(2);
+
+        automation.GamepadDown(GamepadButton.A);
+        automation.GamepadUp(GamepadButton.A);
+        automation.Step();
+
+        Assert.Equal(1, app.Clicks);
+        automation.GamepadDown(GamepadButton.A);
+        automation.Advance(1.0);
+        automation.DisconnectGamepad();
+        automation.Step();
+        Assert.Equal(2, app.Clicks);
     }
 
     [AutomatedHostFact]

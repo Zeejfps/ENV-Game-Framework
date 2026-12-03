@@ -391,7 +391,7 @@ public static partial class UiWidgets
 
     /// <summary>The behavior every built-in button shares: a <see cref="Clickable(Ui, int)"/>, without
     /// the hand cursor unless <paramref name="hand"/>, that is a Tab stop unless not
-    /// <paramref name="tabStop"/>: <paramref name="activated"/> by Enter or Space while focused, and
+    /// <paramref name="tabStop"/>: <paramref name="activated"/> by Enter, Space or a gamepad's A while focused, and
     /// to draw a <see cref="FocusRing"/> while <paramref name="ring"/>. Inert when not
     /// <paramref name="enabled"/>.</summary>
     public static Interaction Pressable(this Ui ui, int id, bool enabled, out bool activated, out bool ring, bool hand = true,
@@ -404,21 +404,13 @@ public static partial class UiWidgets
         if (hand && i.Hovered) ui.SetCursor(MouseCursor.Hand);
         if (!tabStop) return i;
         var focused = ui.TabStop(i.Id);
-        activated = focused && Activated(ui);
+        activated = focused && ui.Input.TakeActivate();
         ring = focused && ui.FocusVisible;
         return i;
     }
 
     public static Interaction Pressable(this Ui ui, string id, bool enabled, out bool activated, out bool ring) =>
         ui.Pressable(ui.GetId(id), enabled, out activated, out ring);
-
-    private static bool Activated(Ui ui)
-    {
-        var input = ui.Input;
-        var enter = input.TakeKey(KeyboardKey.Enter);
-        var space = input.TakeKey(KeyboardKey.Space);
-        return enter || space;
-    }
 
     private static (uint Fill, uint Border, uint Text) ButtonColors(UiTheme theme, ButtonVariant variant, in ButtonState state) =>
         ButtonColors(theme, variant, state.Availability != ButtonAvailability.Disabled, state.Down, state.Hovered);

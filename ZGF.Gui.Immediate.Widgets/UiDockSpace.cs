@@ -61,9 +61,9 @@ public static partial class UiWidgets
     /// its title bar to dock it the same way, or to move it while Ctrl is held, and its edges to
     /// resize it; and drags dividers. The pointer is an open hand over a grip or title bar, closed while it is held,
     /// and arrows to all sides while dragging. Pressing a group focuses its front panel
-    /// (<see cref="DockLayout.Focused"/>). A tab right-clicked is named by <see cref="DockSpace.TabMenu"/>
+    /// (<see cref="DockLayout.Focused"/>). A tab right-clicked, or asked for its menu by key or gamepad while focused, is named by <see cref="DockSpace.TabMenu"/>
     /// for the caller's context menu, and one double-clicked by <see cref="DockSpace.TabDoubleClicked"/>. Every change is written to <paramref name="layout"/> when
-    /// the scope ends. Escape cancels a drag. <paramref name="tabListTooltip"/> names the button
+    /// the scope ends. Escape or a gamepad's B cancels a drag. <paramref name="tabListTooltip"/> names the button
     /// that lists a group's tabs while they overflow. <paramref name="header"/> records each group's header, calling the
     /// <see cref="DockHeader"/> parts it shows; the stock one, <see cref="PaintDockHeader"/>, is the group's tabs.
     /// <paramref name="drop"/> records how a drag looks, over the dock space; the stock one is
@@ -325,7 +325,7 @@ internal sealed class DockWalker
 
         var target = default(DockTarget?);
         var dragging = _ui.TryGetDrag<DockDrag>(out var drag) && drag.Dock == _dockId;
-        if (dragging && _ui.Input.TakeKey(KeyboardKey.Escape))
+        if (dragging && _ui.Input.TakeCancel())
         {
             _ui.CancelDrag();
             dragging = false;

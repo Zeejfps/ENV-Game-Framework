@@ -8,7 +8,7 @@ public static partial class UiWidgets
 
     /// <summary>
     /// A panel of any content below the element with <paramref name="ownerId"/>, shown while
-    /// <paramref name="open"/>, which it clears on Escape, a press outside both the panel and the
+    /// <paramref name="open"/>, which it clears on Escape or a gamepad's B, a press outside both the panel and the
     /// owner, or when the window dismisses its popups. Keys reach only what is recorded inside it
     /// while it is open; content taller than the theme's menu height scrolls. Record the content
     /// only while <see cref="Ui.Scope.IsOpen"/>, and dispose the scope either way.
@@ -33,7 +33,7 @@ public static partial class UiWidgets
         }
 
         var flyout = ui.Layer(id);
-        if (ui.Input.TakeKey(KeyboardKey.Escape))
+        if (ui.Input.TakeCancel())
         {
             flyout.Dispose();
             open = false;

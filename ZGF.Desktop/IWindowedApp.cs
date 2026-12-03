@@ -17,6 +17,10 @@ public interface IWindowedApp : IDisposable
     event Action<TickScope> OnTick;
     void Run();
 
+    /// <summary>What the gamepads connected hold now, merged into one; <see cref="GamepadState.Disconnected"/> while
+    /// none is. Call it on the loop's thread, such as from <see cref="OnTick"/>.</summary>
+    GamepadState ReadGamepads();
+
     /// <summary>Wakes the run loop if it is blocked waiting for OS events. Safe to call from any thread.</summary>
     void Wake();
 

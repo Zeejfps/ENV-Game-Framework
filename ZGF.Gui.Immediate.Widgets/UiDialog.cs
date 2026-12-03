@@ -42,8 +42,8 @@ public static partial class UiWidgets
     /// <summary>
     /// A modal dialog while <paramref name="open"/>: a titled card centered over the window on a
     /// dimmed backdrop that takes every pointer, wheel and key event from what is behind it. What is
-    /// recorded inside is its body, which scrolls when the card would not fit the window. Escape, the
-    /// close button or a press on the backdrop set <paramref name="open"/> to false; keyboard focus
+    /// recorded inside is its body, which scrolls when the card would not fit the window. Escape or a
+    /// gamepad's B, the close button or a press on the backdrop set <paramref name="open"/> to false; keyboard focus
     /// returns to where it was once the dialog is gone. A dialog recorded while another is open
     /// stacks on top of it. The close button is a Tab stop; a dialog whose
     /// <see cref="DialogActions"/> offer a way out leaves it off with <paramref name="closeButton"/>.
@@ -73,7 +73,7 @@ public static partial class UiWidgets
         });
 
         var backdrop = ui.Interact(dialogId);
-        var escaped = closeOnEscape && ui.Input.TakeKey(KeyboardKey.Escape);
+        var escaped = closeOnEscape && ui.Input.TakeCancel();
         var dismissed = escaped || backdrop.Pressed;
 
         Card(ui, dialogId, box, arrived);
@@ -172,8 +172,8 @@ public static partial class UiWidgets
     /// sizes it, down to <paramref name="minWidth"/> by <paramref name="minHeight"/> points, a smallest
     /// size the content then scrolls in. The main window is dimmed and takes no
     /// input until it closes, and a press on it keeps the dialog. The close button sets
-    /// <paramref name="open"/> to false, and so does Escape unless not <paramref name="closeOnEscape"/>,
-    /// which leaves Escape to the content — to step back from a page of the dialog. Where the platform
+    /// <paramref name="open"/> to false, and so do Escape and a gamepad's B unless not <paramref name="closeOnEscape"/>,
+    /// which leaves them to the content — to step back from a page of the dialog. Where the platform
     /// has no windows to give, it is a <see cref="Dialog"/> card over the main window instead. Record the content only while
     /// <see cref="Ui.Scope.IsOpen"/>; dispose either way.
     /// </summary>
@@ -185,7 +185,7 @@ public static partial class UiWidgets
         var theme = ui.Theme;
         var dialogId = ui.GetId(id);
         var dialog = ui.Modal(dialogId, new Box { Background = theme.Scrim });
-        var dismissed = closeOnEscape && ui.Input.TakeKey(KeyboardKey.Escape);
+        var dismissed = closeOnEscape && ui.Input.TakeCancel();
 
         var windowId = DialogCardId(dialogId);
         ui.Window(windowId, title, ref open, width, height, ref bounds, out var native);

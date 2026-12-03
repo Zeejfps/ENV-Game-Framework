@@ -72,14 +72,14 @@ public readonly struct TableBody : IDisposable
     /// <summary>The selected row, or -1.</summary>
     public int Index => _state.Rows.Index;
 
-    /// <summary>Enter, a middle-click on a row, or in a table without cells a double-click on one,
+    /// <summary>Enter, a gamepad's A, a middle-click on a row, or in a table without cells a double-click on one,
     /// asked to act on the selected row.</summary>
     public bool Activated => _state.Activated && _state.Rows.HasSelection;
 
     /// <summary>Whether the activation asked for a new tab: Ctrl+Enter or a middle-click.</summary>
     public bool InNewTab => _state.InNewTab;
 
-    /// <summary>A right-click on a row, or the Menu key, asked for a context menu at
+    /// <summary>A right-click on a row, or the Menu key or a gamepad's Menu, asked for a context menu at
     /// <see cref="ContextMenuAt"/> for the selected row.</summary>
     public bool ContextMenuRequested => _state.ContextMenu && _state.Rows.HasSelection;
 
@@ -310,8 +310,46 @@ public static partial class UiWidgets
             else
                 i++;
         }
+        TakeListDpad(ui, ref index, state.Count);
         if (index != state.Rows.Index)
             MoveTableSelection(state, index);
+        if (index < 0) return;
+        if (state.Cells != null)
+            TakeCellDpad(ui, state, state.Cells);
+        if (ui.Input.TakeGamepad(GamepadButton.A))
+            state.Activate(false);
+        if (ui.Input.TakeGamepad(GamepadButton.Menu))
+        {
+            state.ContextMenu = true;
+            state.MenuAt = MenuPointUnder(ui, state.SelectedRowId);
+        }
+    }
+
+    /// <summary>Moves the selected cell along its row for each of this frame's d-pad Left and Right strokes, taking
+    /// those that move it; one at the first or last column that can be selected is left, for focus to leave by.</summary>
+    private static void TakeCellDpad(Ui ui, TableState state, TableCellSelection cells)
+    {
+        var strokes = ui.Input.Gamepad;
+        var i = 0;
+        while (i < strokes.Count)
+        {
+            var by = strokes[i].Button switch
+            {
+                GamepadButton.DpadLeft => -1,
+                GamepadButton.DpadRight => 1,
+                _ => 0,
+            };
+            var column = by == 0 ? cells.Column : state.Columns.StepSelectable(cells.Column, by);
+            if (column != cells.Column)
+            {
+                cells.SelectColumn(column);
+                ui.Input.TakeGamepadAt(i);
+            }
+            else
+            {
+                i++;
+            }
+        }
     }
 
     private static bool ApplyTableKey(Ui ui, TableState state, KeyStroke stroke, ref int index, int page)

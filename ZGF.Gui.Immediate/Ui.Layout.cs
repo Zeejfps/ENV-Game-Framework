@@ -13,6 +13,7 @@ public abstract partial class Ui
         Layer,
         StateScope,
         Group,
+        FocusGroup,
     }
 
     private readonly record struct OpenScope(ScopeKind Kind, object? State, Action<object>? End);
@@ -58,6 +59,13 @@ public abstract partial class Ui
         public int RevealRow = -1;
         public readonly ScrollGlide GlideX = new();
         public readonly ScrollGlide GlideY = new();
+        /// <summary>The frame in which the scroll last said it places focus in view itself
+        /// (<see cref="Ui.ScrollsToFocusItself"/>), which focus scrolling then leaves alone.</summary>
+        public long FocusPlacedFrame = -1;
+
+        /// <summary>Whether the scroll was recorded in the topmost layer this frame.</summary>
+        public bool InTopLayer;
+
         public float ShownX = float.NaN;
         public float ShownY = float.NaN;
         public double MovedAtX = double.NegativeInfinity;
@@ -94,6 +102,10 @@ public abstract partial class Ui
     private readonly List<OpenScroll> _frameScrolls = new();
     private HashSet<int> _scrollIds = new();
     private HashSet<int> _previousScrollIds = new();
+
+    /// <summary>This frame's outermost scrolls of the topmost layer, in the order recorded: what the right stick
+    /// scrolls when nothing around focus can.</summary>
+    private readonly List<int> _topScrolls = new();
     private readonly List<OpenPopup> _popups = new();
     private int _wheelX;
     private int _wheelY;
@@ -386,6 +398,9 @@ public abstract partial class Ui
         state.ScrollsY = axes != ScrollAxes.Horizontal;
         state.Parent = _openScrolls.Count > 0 ? _openScrolls.Peek().Id : 0;
         state.ShowsBars = showBars;
+        state.InTopLayer = _block == InputBlock.None;
+        if (state.InTopLayer && (_openScrolls.Count == 0 || !_openScrolls.Peek().State.InTopLayer))
+            _topScrolls.Add(id);
         var step = Theme.ScrollWheelStep;
         var glide = Theme.ScrollGlide;
         state.GlideX.StopIfMoved(state.OffsetX);
@@ -600,6 +615,9 @@ public abstract partial class Ui
             case ScopeKind.Group:
                 scope.End?.Invoke(scope.State!);
                 break;
+            case ScopeKind.FocusGroup:
+                _focusGroups.Pop();
+                break;
         }
     }
 
@@ -691,6 +709,8 @@ public abstract partial class Ui
         _popups.Clear();
         (_scrollIds, _previousScrollIds) = (_previousScrollIds, _scrollIds);
         _scrollIds.Clear();
+        _topScrolls.Clear();
+        ScrollByGamepad();
         _wheelX = _wheelY = 0;
         _wheelDeltaX = _wheelDeltaY = 0f;
         if (_input.ScrollY == 0f && _input.ScrollX == 0f) return;

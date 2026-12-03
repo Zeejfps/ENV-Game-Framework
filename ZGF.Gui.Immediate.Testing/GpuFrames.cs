@@ -225,6 +225,26 @@ public sealed class GpuFrames<TState> : IDisposable where TState : class, IUiSta
 
     public GpuFrames<TState> ReleaseKey(KeyboardKey key, KeyModifiers modifiers = KeyModifiers.None) => Do(() => _driver.ReleaseKey(key, modifiers));
 
+    /// <summary>Gamepad <paramref name="button"/> goes down, connecting a pad if none is, and stays down until
+    /// <see cref="ReleaseGamepad"/>; one that repeats repeats as the clock moves.</summary>
+    public GpuFrames<TState> PressGamepad(GamepadButton button) => Do(() => _driver.ChangeGamepad(state => state.WithButton(button, true)));
+
+    public GpuFrames<TState> ReleaseGamepad(GamepadButton button) => Do(() => _driver.ChangeGamepad(state => state.WithButton(button, false)));
+
+    /// <summary>Gamepad <paramref name="button"/> goes down and comes up before the next frame.</summary>
+    public GpuFrames<TState> TapGamepad(GamepadButton button) => PressGamepad(button).ReleaseGamepad(button);
+
+    /// <summary>Gamepad <paramref name="stick"/> leans to <paramref name="x"/>, <paramref name="y"/>, each from -1 to 1 (Y
+    /// down), until moved again: the left stick as the d-pad, the right stick scrolling.</summary>
+    public GpuFrames<TState> MoveGamepadStick(GamepadStick stick, float x, float y) =>
+        Do(() => _driver.ChangeGamepad(state => state.WithStick(stick, x, y)));
+
+    /// <summary>The gamepad's triggers are pulled to <paramref name="left"/> and <paramref name="right"/>, from 0 to 1.</summary>
+    public GpuFrames<TState> PullGamepadTriggers(float left, float right) => Do(() => _driver.ChangeGamepad(state => state.WithTriggers(left, right)));
+
+    /// <summary>The gamepad is unplugged: whatever it held comes up.</summary>
+    public GpuFrames<TState> DisconnectGamepad() => Do(() => _driver.ChangeGamepad(static _ => GamepadState.Disconnected));
+
     /// <summary>Presses <paramref name="shortcut"/>'s chords in turn, with the modifiers they take on the platform
     /// the tests run on.</summary>
     public GpuFrames<TState> Key(Shortcut shortcut) => Do(() => _driver.Key(shortcut));

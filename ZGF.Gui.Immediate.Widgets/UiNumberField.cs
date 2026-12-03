@@ -47,7 +47,7 @@ public static partial class UiWidgets
     /// animation program's frame or a property's spinner does. It shows the value against its end in tabular figures,
     /// <paramref name="width"/> wide, with an arrow at each end while the pointer is over it. An arrow steps the value
     /// one way, again and again while held; dragging the value sideways scrubs it, a step every few points; a click
-    /// on it, or Enter while it has the focus, types over it, the whole value selected, Enter or the focus leaving
+    /// on it, or Enter or a gamepad's A while it has the focus, types over it, the whole value selected, Enter or the focus leaving
     /// taking what was typed (kept in range) and Escape dropping it. The wheel over it, or Up and Down while it has the
     /// focus, step it. A <paramref name="label"/> names the value inside the field, before it, as "Start 1".
     /// Returns true on the frame the value changes. It is drawn by the theme's
@@ -119,7 +119,9 @@ public static partial class UiWidgets
         {
             var step = (ui.Input.TakeKey(KeyboardKey.UpArrow) ? 1 : 0) - (ui.Input.TakeKey(KeyboardKey.DownArrow) ? 1 : 0);
             value = Math.Clamp(value + step, min, max);
-            if (ui.Input.TakeKey(KeyboardKey.Enter))
+            var enter = ui.Input.TakeKey(KeyboardKey.Enter);
+            var a = ui.Input.TakeGamepad(GamepadButton.A);
+            if (enter || a)
                 BeginTyping(ui, id, edit, value);
         }
 

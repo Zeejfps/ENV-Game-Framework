@@ -91,6 +91,8 @@ public abstract class GlfwApp<TWindow> : IWindowedApp where TWindow : GlfwWindow
 
     public event Action<TickScope>? OnTick;
 
+    public GamepadState ReadGamepads() => GlfwGamepads.Read();
+
     public void Wake() => Glfw.PostEmptyEvent();
 
     public void Quit()

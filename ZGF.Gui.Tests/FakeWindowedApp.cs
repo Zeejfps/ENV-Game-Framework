@@ -33,6 +33,7 @@ internal sealed class FakeWindowedApp : IWindowedApp
 #pragma warning restore CS0067
 
     public void Run() { }
+    public GamepadState ReadGamepads() => GamepadState.Disconnected;
     public void Wake() { }
     public void Quit() { }
 

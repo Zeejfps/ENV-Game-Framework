@@ -17,6 +17,9 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
     private const float MaxFrameStep = 0.1f;
     private const int PopupPoolSize = 8;
 
+    /// <summary>The seconds apart the loop wakes to read the gamepads while one is connected.</summary>
+    private const double GamepadPollInterval = 1.0 / 60.0;
+
     private sealed class Popup(PopupSurface surface, bool passThrough)
     {
         public readonly PopupSurface Surface = surface;
@@ -78,6 +81,7 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
     private Func<PointI, bool>? _reachesTitleBar;
     private TitleBarContent? _titleBar;
     private readonly PopupPool _pool;
+    private readonly GamepadPoller _gamepad = new();
     private UiInput _pending = new();
     private UiInput _frame = new();
     private readonly StopwatchTimestamp _startTime = StopwatchTimestamp.Now();
@@ -739,6 +743,7 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
             if (!_render.App.IsForeground)
             {
                 _pending.ReleaseAll();
+                _gamepad.ReleaseAll(_pending);
                 _pending.DismissPopups();
                 RequestRedraw();
             }
@@ -771,7 +776,23 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
         {
             tick.WakeAt(_startTime.After(_wakeAt));
         }
+        PollGamepads(tick);
         PollPointer();
+    }
+
+    /// <summary>Reads the gamepads while the app is in front, as a game in another window, another process, reads the
+    /// same pads while it is: strokes and the right stick go into the next frame, which is drawn only when they give it
+    /// something to do. While a pad is connected the loop wakes every <see cref="GamepadPollInterval"/> to read it
+    /// again; with none, the loop waits as it would without pads.</summary>
+    private void PollGamepads(TickScope tick)
+    {
+        if (!_render.App.IsForeground)
+            return;
+        var state = _render.App.ReadGamepads();
+        if (_gamepad.Read(state, tick.Now.SecondsSince(_startTime), _pending))
+            RequestRedraw();
+        if (state.IsConnected)
+            tick.WakeAt(tick.Now.After(GamepadPollInterval));
     }
 
     private void OpenFolders()
