@@ -12,7 +12,10 @@ public abstract partial class Ui
         All,
     }
 
-    private readonly record struct LayerEntry(int Id, bool Modal);
+    /// <summary>A layer recorded this frame: a modal's keeps the pointer from everything outside it, but for one
+    /// <paramref name="Inset"/> from the window's top, which leaves the pointer to what is above it there, as it
+    /// covers the rest.</summary>
+    private readonly record struct LayerEntry(int Id, bool Modal, bool Inset = false);
 
     private readonly record struct SavedFocus(int Layer, int Focused, bool TakesText);
 
@@ -43,14 +46,18 @@ public abstract partial class Ui
     /// outside it, hit-testable as <paramref name="id"/>, laid out by <paramref name="box"/> (give it
     /// a backdrop color and center its content with <see cref="Box.AlignX"/>/<see cref="Box.AlignY"/>).
     /// While it is the topmost layer, everything outside it also sees no pointer, buttons or wheel.
+    /// From <paramref name="top"/> points down, it leaves what is above it, such as a bar across the
+    /// window's top, in sight and taking the pointer, though keys still reach only the modal.
     /// </summary>
-    public Scope Modal(int id, Box box = default)
+    public Scope Modal(int id, Box box = default, float top = 0f)
     {
-        BeginLayer(id, true);
+        top = Math.Clamp(top, 0f, Height);
+        BeginLayer(id, true, inset: top > 0f);
         var layer = BeginScope(ScopeKind.Layer);
-        var e = Describe(id, box with { Width = Sizing.Fixed(Width), Height = Sizing.Fixed(Height) }, null, null);
+        var e = Describe(id, box with { Width = Sizing.Fixed(Width), Height = Sizing.Fixed(Height - top) }, null, null);
         e.Parent = 0;
         e.Floating = true;
+        e.OffsetY = top;
         e.Z = ModalZ + _modalCount++ * ModalZStep;
         NoteModal(Push(e));
         BeginScope(ScopeKind.Element);
@@ -81,9 +88,9 @@ public abstract partial class Ui
     /// above it, even while another element holds the pointer — for picking on release after a drag.</summary>
     public bool IsPointerOver(int id) => id != 0 && _hovered == id;
 
-    private void BeginLayer(int id, bool modal)
+    private void BeginLayer(int id, bool modal, bool inset = false)
     {
-        _layers.Add(new LayerEntry(id, modal));
+        _layers.Add(new LayerEntry(id, modal, inset));
         var rank = IndexOfLayer(_previousLayers, id);
         if (rank < 0)
         {
@@ -117,7 +124,8 @@ public abstract partial class Ui
             _blockAbove.Add(InputBlock.None);
         for (var k = _previousLayers.Count - 1; k >= 0; k--)
         {
-            var own = _previousLayers[k].Modal ? InputBlock.All : InputBlock.Keys;
+            var layer = _previousLayers[k];
+            var own = layer.Modal && !layer.Inset ? InputBlock.All : InputBlock.Keys;
             _blockAbove[k] = own > _blockAbove[k + 1] ? own : _blockAbove[k + 1];
         }
         _block = _blockAbove[0];
