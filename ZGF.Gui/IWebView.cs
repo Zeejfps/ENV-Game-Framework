@@ -74,6 +74,12 @@ public sealed record WebViewSetup
     /// page's own: for globals a page expects its host to have put there.</summary>
     public IReadOnlyList<string> DocumentStartScripts { get; init; } = [];
 
+    /// <summary>Scripts run in every frame of every document the view loads, subframes included, in order, before any of
+    /// the frame's own and, in the top frame, before <see cref="DocumentStartScripts"/>: for what must hold in a page's
+    /// frames too, as an API the host answers in place of the engine's. A subframe has no bridge to the host
+    /// (<c>window.zgf</c>), so such a script reaches the host through its top frame.</summary>
+    public IReadOnlyList<string> FrameStartScripts { get; init; } = [];
+
     /// <summary>The color, ARGB, the view shows before a document has painted and wherever a document paints no
     /// background of its own; also what its element shows before the view's first frame. Opaque: its alpha is ignored.
     /// White, as a browser starts, unless set: a page with a dark background set it to that, or the view flashes white

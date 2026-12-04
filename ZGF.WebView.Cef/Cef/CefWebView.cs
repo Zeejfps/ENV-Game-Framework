@@ -82,16 +82,21 @@ internal sealed class CefWebView : IWebView
 
     private CefDictionaryValue? ExtraInfo()
     {
-        var scripts = _setup.DocumentStartScripts;
-        if (scripts.Count == 0)
+        if (_setup.DocumentStartScripts.Count == 0 && _setup.FrameStartScripts.Count == 0)
             return null;
+        var extraInfo = CefDictionaryValue.Create();
+        extraInfo.SetList(ZgfCefRenderApp.DocumentStartScriptsKey, ListOf(_setup.DocumentStartScripts));
+        extraInfo.SetList(ZgfCefRenderApp.FrameStartScriptsKey, ListOf(_setup.FrameStartScripts));
+        return extraInfo;
+    }
+
+    private static CefListValue ListOf(IReadOnlyList<string> scripts)
+    {
         var list = CefListValue.Create();
         list.SetSize(scripts.Count);
         for (var i = 0; i < scripts.Count; i++)
             list.SetString(i, scripts[i]);
-        var extraInfo = CefDictionaryValue.Create();
-        extraInfo.SetList(ZgfCefRenderApp.DocumentStartScriptsKey, list);
-        return extraInfo;
+        return list;
     }
 
     // --- Handler callbacks (all on the UI thread) -----------------------------

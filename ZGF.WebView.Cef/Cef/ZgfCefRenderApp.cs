@@ -19,6 +19,9 @@ public sealed class ZgfCefRenderApp : CefApp
     /// <summary>Key of the browser's extra info listing the scripts run before each document's own.</summary>
     public const string DocumentStartScriptsKey = "zgf_document_start_scripts";
 
+    /// <summary>Key of the browser's extra info listing the scripts run before each frame's own, subframes included.</summary>
+    public const string FrameStartScriptsKey = "zgf_frame_start_scripts";
+
     private readonly ZgfRenderProcessHandler _renderProcessHandler = new();
 
     protected override CefRenderProcessHandler GetRenderProcessHandler() => _renderProcessHandler;
@@ -26,24 +29,40 @@ public sealed class ZgfCefRenderApp : CefApp
     private sealed class ZgfRenderProcessHandler : CefRenderProcessHandler
     {
         private readonly Dictionary<int, string[]> _documentStartScripts = new();
+        private readonly Dictionary<int, string[]> _frameStartScripts = new();
 
         protected override void OnBrowserCreated(CefBrowser browser, CefDictionaryValue? extraInfo)
         {
-            var list = extraInfo?.GetList(DocumentStartScriptsKey);
-            if (list == null)
+            if (extraInfo == null)
                 return;
+            _documentStartScripts[browser.Identifier] = Read(extraInfo.GetList(DocumentStartScriptsKey));
+            _frameStartScripts[browser.Identifier] = Read(extraInfo.GetList(FrameStartScriptsKey));
+        }
+
+        private static string[] Read(ICefListValue? list)
+        {
+            if (list == null)
+                return [];
             var scripts = new string[list.Count];
             for (var i = 0; i < scripts.Length; i++)
                 scripts[i] = list.GetString(i);
-            _documentStartScripts[browser.Identifier] = scripts;
+            return scripts;
         }
 
-        protected override void OnBrowserDestroyed(CefBrowser browser) => _documentStartScripts.Remove(browser.Identifier);
+        protected override void OnBrowserDestroyed(CefBrowser browser)
+        {
+            _documentStartScripts.Remove(browser.Identifier);
+            _frameStartScripts.Remove(browser.Identifier);
+        }
 
         protected override void OnContextCreated(CefBrowser browser, CefFrame frame, CefV8Context context)
         {
+            // A subframe runs the frame scripts alone: it has no bridge, and the document scripts are the top frame's.
             if (!frame.IsMain)
+            {
+                Run(browser, _frameStartScripts, frame, context);
                 return;
+            }
             var global = context.GetGlobal();
             var zgf = CefV8Value.CreateObject(null, null);
             zgf.SetValue("postMessage",
@@ -52,7 +71,13 @@ public sealed class ZgfCefRenderApp : CefApp
             // The page assigns window.zgf.onmessage = fn; the browser process calls it via injected JS.
             zgf.SetValue("onmessage", CefV8Value.CreateNull(), CefV8PropertyAttribute.None);
             global.SetValue("zgf", zgf, CefV8PropertyAttribute.None);
-            if (!_documentStartScripts.TryGetValue(browser.Identifier, out var scripts))
+            Run(browser, _frameStartScripts, frame, context);
+            Run(browser, _documentStartScripts, frame, context);
+        }
+
+        private static void Run(CefBrowser browser, Dictionary<int, string[]> scriptsOf, CefFrame frame, CefV8Context context)
+        {
+            if (!scriptsOf.TryGetValue(browser.Identifier, out var scripts))
                 return;
             foreach (var script in scripts)
                 context.TryEval(script, frame.Url, 1, out _, out _);
