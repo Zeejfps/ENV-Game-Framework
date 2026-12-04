@@ -37,6 +37,8 @@ public abstract class GlfwWindowBase : IWindow
     private bool _isDisposed;
     private MouseCursor _currentCursor = MouseCursor.Default;
     private float _currentCursorScale;
+    private bool _pointerLocked;
+    private bool _pointerHidden;
     private Action? _nonClientPress;
     private Action<double>? _magnify;
 
@@ -295,9 +297,24 @@ public abstract class GlfwWindowBase : IWindow
 
     public void SetPointerLocked(bool locked)
     {
-        GLFW.Glfw.SetInputMode(GlfwWindow, InputMode.Cursor, (int)(locked ? CursorMode.Disabled : CursorMode.Normal));
+        _pointerLocked = locked;
+        ApplyCursorMode();
         if (GLFW.Glfw.RawMouseMotionSupported())
             GLFW.Glfw.SetInputMode(GlfwWindow, InputMode.RawMouseMotion, locked ? 1 : 0);
+    }
+
+    public void SetPointerHidden(bool hidden)
+    {
+        if (hidden == _pointerHidden) return;
+        _pointerHidden = hidden;
+        ApplyCursorMode();
+    }
+
+    /// <summary>A lock disables the pointer, hiding it too; otherwise it is hidden while asked, else as normal.</summary>
+    private void ApplyCursorMode()
+    {
+        var mode = _pointerLocked ? CursorMode.Disabled : _pointerHidden ? CursorMode.Hidden : CursorMode.Normal;
+        GLFW.Glfw.SetInputMode(GlfwWindow, InputMode.Cursor, (int)mode);
     }
 
     public void SetTitleBarTheme(bool dark) => Platform.SetTitleBarTheme(NativeHandle, dark);

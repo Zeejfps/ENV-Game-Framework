@@ -234,6 +234,27 @@ public sealed class LastDeviceTests
     }
 
     [Fact]
+    public void The_pointer_hides_while_the_gamepad_was_used_last_and_comes_back_as_the_mouse_moves()
+    {
+        var frames = new UiFrames(new DefaultUiState(), body: static _ => { });
+        Assert.False(frames.Frame(ui => ui.PointerHidden));
+
+        frames.TapGamepad(GamepadButton.A).Frame();
+        Assert.True(frames.Frame(ui => ui.PointerHidden));
+
+        frames.MovePointer(10f, 10f).Frame();
+        Assert.False(frames.Frame(ui => ui.PointerHidden));
+    }
+
+    [Fact]
+    public void An_app_can_keep_the_pointer_shown_with_the_gamepad()
+    {
+        var frames = new UiFrames(new DefaultUiState(), body: static ui => ui.HidesPointerForGamepad = false);
+        frames.TapGamepad(GamepadButton.A).Frame();
+        Assert.False(frames.Frame(ui => ui.PointerHidden));
+    }
+
+    [Fact]
     public void Letting_go_of_a_key_or_button_and_the_pointer_leaving_change_nothing()
     {
         var input = new UiInput();

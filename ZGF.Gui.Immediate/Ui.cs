@@ -203,6 +203,15 @@ public abstract partial class Ui
 
     internal bool PointerLockRequested { get; private set; }
 
+    /// <summary>Whether the pointer is hidden over the window while a gamepad is what was used last
+    /// (<see cref="UiInput.LastDevice"/>), coming back as the mouse moves, as on a console: on unless the app turns it
+    /// off.</summary>
+    public bool HidesPointerForGamepad { get; set; } = true;
+
+    /// <summary>Whether the pointer is hidden over the window after this frame: while <see cref="HidesPointerForGamepad"/>
+    /// and the gamepad was used last.</summary>
+    public bool PointerHidden => HidesPointerForGamepad && Input.LastDevice == InputDevice.Gamepad;
+
     /// <summary>Draws a frame soon, for something that changed outside one, such as a picture arriving.
     /// Safe from any thread.</summary>
     public void RequestFrame() => Wake?.Invoke();

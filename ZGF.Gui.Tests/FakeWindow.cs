@@ -188,6 +188,8 @@ internal sealed class FakeWindow : IWindow
     public bool PointerLocked { get; private set; }
 
     public void SetPointerLocked(bool locked) => PointerLocked = locked;
+    public bool PointerHidden { get; private set; }
+    public void SetPointerHidden(bool hidden) => PointerHidden = hidden;
     public void SetIcon(IReadOnlyList<WindowIconImage> icons) { }
     public void SetTitleBarTheme(bool dark) { }
     public bool CanExtendIntoTitleBar { get; set; }

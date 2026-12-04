@@ -98,6 +98,7 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
     private bool _drawing;
     private bool _backgroundPending;
     private MouseCursor _cursor;
+    private bool _pointerHidden;
     private uint _clearColor;
     private bool? _titleBarDark;
     private float _scale = 1f;
@@ -520,6 +521,7 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
         }
 
         ApplyPointerLock();
+        ApplyPointerHidden();
         if (_ui.Cursor != _cursor)
         {
             _cursor = _ui.Cursor;
@@ -915,6 +917,23 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
     }
 
     /// <summary>Locks the pointer while the frame asked for it and the app is in front, and frees it otherwise.</summary>
+    /// <summary>Hides the pointer over every window of the app while the frame says so (<see cref="Ui.PointerHidden"/>), and
+    /// shows it again once it no longer does.</summary>
+    private void ApplyPointerHidden()
+    {
+        var hidden = _ui.PointerHidden;
+        if (hidden == _pointerHidden)
+            return;
+        _pointerHidden = hidden;
+        if (_automation != null)
+            return;
+        _window.SetPointerHidden(hidden);
+        foreach (var popup in _popups)
+            popup.Surface.Window.SetPointerHidden(hidden);
+        foreach (var dialog in _windows)
+            dialog.Window.SetPointerHidden(hidden);
+    }
+
     private void ApplyPointerLock()
     {
         var foreground = _automation == null ? _render.App.IsForeground : _pending.IsForeground;

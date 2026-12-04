@@ -116,6 +116,9 @@ public interface IWindow : IDisposable
     // how far it moves is read rather than where it is: for steering by the mouse. Raw motion where the
     // platform has it.
     void SetPointerLocked(bool locked);
+    // Hides the pointer while it is over the window, where it stays and goes on moving as ever, for while a gamepad is what
+    // the window is worked with; a lock hides it anyway, and wins.
+    void SetPointerHidden(bool hidden);
     // Lets every pointer event fall through to whatever is behind the window — for a tooltip.
     void SetMousePassThrough(bool passThrough);
     // Routes every press to this window until released, so a press outside it reaches
