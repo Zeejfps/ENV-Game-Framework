@@ -153,7 +153,8 @@ public abstract partial class Ui
             var saved = _savedFocus[i];
             if (IndexOfLayer(_layers, saved.Layer) >= 0) continue;
             _savedFocus.RemoveAt(i);
-            if (_focusClaimed) continue;
+            // Focus given since to a stop still recorded, as in a layer opened as this one closed, stays where it is.
+            if (_focusClaimed || IndexOfStop(_focused) >= 0) continue;
             _focused = saved.Focused;
             _focusText = saved.Text;
         }
