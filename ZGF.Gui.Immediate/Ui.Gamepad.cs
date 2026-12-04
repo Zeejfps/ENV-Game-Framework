@@ -42,6 +42,14 @@ public abstract partial class Ui
     private int _stickScrollX;
     private int _stickScrollY;
 
+    /// <summary>The frame <see cref="StickScrollsOnlyAroundFocus"/> was last called in.</summary>
+    private long _stickOnlyAroundFocusFrame = -1;
+
+    /// <summary>Says that the right stick, from the next frame, scrolls only a scroll around the focused stop, never the
+    /// biggest scroll of the topmost layer while focus has none around it, as a page whose fixed controls sit beside a
+    /// pane scrolled only while focus is in it. Call it every frame it should hold, while recording.</summary>
+    public void StickScrollsOnlyAroundFocus() => _stickOnlyAroundFocusFrame = _frame;
+
     /// <summary>
     /// Gives the gamepad away for the next frame, as to a game reading the pad itself: its strokes, what it holds and
     /// the right stick are kept out of <see cref="Input"/> from the next frame for as long as this is called every
@@ -138,8 +146,9 @@ public abstract partial class Ui
     }
 
     /// <summary>Chooses what the right stick scrolls next frame along each axis: the innermost scroll around the
-    /// focused stop, recorded under <paramref name="focusElement"/> (-1 for none), that can move that way, else the
-    /// biggest of the topmost layer's outermost scrolls that can.</summary>
+    /// focused stop, recorded under <paramref name="focusElement"/> (-1 for none), that can move that way, else, unless
+    /// <see cref="StickScrollsOnlyAroundFocus"/> was asked this frame, the biggest of the topmost layer's outermost scrolls
+    /// that can.</summary>
     private void AimGamepadScroll(int focusElement)
     {
         _stickScrollX = 0;
@@ -159,6 +168,8 @@ public abstract partial class Ui
             }
             index = parent;
         }
+        if (_stickOnlyAroundFocusFrame == _frame)
+            return;
         if (_stickScrollX == 0)
             _stickScrollX = BiggestTopScroll(x: true);
         if (_stickScrollY == 0)

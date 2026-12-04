@@ -444,6 +444,7 @@ public sealed class GamepadScrollTests
     private int _page;
     private int _shelf;
     private bool _focusShelf;
+    private bool _onlyAroundFocus;
 
     public GamepadScrollTests() => _frames = new UiFrames(new DefaultUiState(), width: 400f, height: 300f, body: Body) { FrameTime = 1f / 60f };
 
@@ -451,6 +452,8 @@ public sealed class GamepadScrollTests
     {
         _page = ui.GetId("page");
         _shelf = ui.GetId("shelf");
+        if (_onlyAroundFocus)
+            ui.StickScrollsOnlyAroundFocus();
         using (ui.Scroll(_page, new Box { Gap = 0f }))
         {
             using (ui.Scroll(_shelf, new Box { Direction = Direction.Horizontal, Gap = 0f }))
@@ -479,6 +482,22 @@ public sealed class GamepadScrollTests
         // 1500 points a second at full lean, over 10 frames of a sixtieth.
         Assert.InRange(Offsets(_page).Y, 249f, 251f);
         Assert.Equal(0f, Offsets(_shelf).X);
+    }
+
+    [Fact]
+    public void Asked_to_scroll_only_around_focus_the_stick_leaves_the_outermost_scroll_while_focus_has_none()
+    {
+        _onlyAroundFocus = true;
+        _frames.Frame(2);
+        _frames.MoveGamepadStick(GamepadStick.Right, 0f, 1f).Frame(10).MoveGamepadStick(GamepadStick.Right, 0f, 0f);
+
+        Assert.Equal(0f, Offsets(_page).Y);
+
+        // Around focus it still scrolls.
+        _focusShelf = true;
+        _frames.Frame(2);
+        _frames.MoveGamepadStick(GamepadStick.Right, 0f, 1f).Frame(4).MoveGamepadStick(GamepadStick.Right, 0f, 0f);
+        Assert.InRange(Offsets(_page).Y, 99f, 101f);
     }
 
     [Fact]
