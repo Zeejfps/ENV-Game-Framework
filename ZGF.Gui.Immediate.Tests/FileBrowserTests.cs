@@ -1,0 +1,185 @@
+using ZGF.Desktop;
+using ZGF.Gui.Immediate.Widgets;
+
+namespace ZGF.Gui.Immediate.Tests;
+
+/// <summary>The file browser an app draws in its own window: the places it starts from, what a folder lists, the name a file is
+/// saved under, and going through folders, picking and saving by the pad.</summary>
+public sealed class FileBrowserTests : IDisposable
+{
+    private static readonly FileBrowserWords Words = new("Pictures", "Downloads", "Documents", "Desktop", "Home", "Up", "Back", "Cancel",
+        "Save", "File name", "Nothing here", "Can't open this folder", name => "Replace " + name + "?", "It is there already.", "Replace");
+
+    private static readonly FileBrowserLook Look = new(RowHeight: 48f, FontSize: 18f, DetailSize: 14f, Gap: 16f, PlacesWidth: 240f, Inset: 32f);
+
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "zgf-files-" + Guid.NewGuid().ToString("N"));
+    private FileBrowser _browser = null!;
+    private FileBrowserResult? _result;
+    private UiFrames _frames = null!;
+
+    public FileBrowserTests()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "Holidays"));
+        File.WriteAllBytes(Path.Combine(_root, "b.png"), [1]);
+        File.WriteAllBytes(Path.Combine(_root, "a.JPG"), [1, 2]);
+        File.WriteAllBytes(Path.Combine(_root, "notes.txt"), [1]);
+        File.WriteAllBytes(Path.Combine(_root, ".hidden.png"), [1]);
+        File.WriteAllBytes(Path.Combine(_root, "Holidays", "beach.png"), [1]);
+    }
+
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+
+    private void Show(FileBrowserRequest request)
+    {
+        _browser = new FileBrowser(request, [new FilePlace(FilePlaceKind.Pictures, _root)]);
+        _frames = new UiFrames(new DefaultUiState(), width: 1280f, height: 800f, body: ui =>
+        {
+            ui.UsualHintLabels = new UsualHintLabels("Select", "Back", "Options", "Type");
+            if (_result != null)
+                return;
+            _result = _browser.Render(ui, Look, Words);
+        }) { FrameTime = 1f / 60f };
+        _frames.Frame(3);
+    }
+
+    private static FileBrowserRequest.Open Pictures => new("Choose a picture", [".png", ".jpg"]);
+
+    [Fact]
+    public void A_folder_lists_its_folders_then_its_files_of_the_kinds_asked_for_by_name_hidden_ones_left_out()
+    {
+        var listed = Assert.IsType<FileListing.Listed>(FileListing.Of(_root, [".png", ".jpg"]));
+
+        Assert.Equal(["Holidays", "a.JPG", "b.png"], listed.Entries.Select(entry => entry.Name));
+        Assert.True(listed.Entries[0].IsFolder);
+    }
+
+    [Fact]
+    public void A_folder_that_is_not_there_is_unreadable()
+    {
+        Assert.IsType<FileListing.Unreadable>(FileListing.Of(Path.Combine(_root, "gone"), []));
+    }
+
+    [Fact]
+    public void A_file_saved_takes_the_kind_asked_for_unless_it_has_it_and_a_name_no_file_can_have_is_none()
+    {
+        Assert.Equal(Path.Combine(_root, "clip.mp4"), FileBrowser.SavePath(_root, " clip ", [".mp4"]));
+        Assert.Equal(Path.Combine(_root, "clip.MP4"), FileBrowser.SavePath(_root, "clip.MP4", [".mp4"]));
+        Assert.Null(FileBrowser.SavePath(_root, "  ", [".mp4"]));
+        Assert.Null(FileBrowser.SavePath(_root, "..", [".mp4"]));
+        Assert.Null(FileBrowser.SavePath(_root, "a/b", [".mp4"]));
+    }
+
+    [Fact]
+    public void Linux_places_follow_the_user_directories_and_list_a_cards_volume()
+    {
+        var folders = new HashSet<string> { "/home/deck", Path.Combine("/home/deck", "Bilder"), Path.Combine("/home/deck", "Downloads"), "/run/media/deck/SD" };
+        var facts = new FilePlaceFacts(FileSystemKind.Linux, "/home/deck", "deck",
+            path => path == Path.Combine("/home/deck", ".config", "user-dirs.dirs")
+                ? "# written by xdg-user-dirs-update\nXDG_PICTURES_DIR=\"$HOME/Bilder\"\nXDG_DESKTOP_DIR=\"$HOME\"\n"
+                : null,
+            folders.Contains,
+            path => path switch
+            {
+                "/run/media" => ["/run/media/deck"],
+                "/run/media/deck" => ["/run/media/deck/SD"],
+                _ => [],
+            },
+            new Dictionary<FilePlaceKind, string>());
+
+        var places = FilePlaces.Of(facts);
+
+        Assert.Equal(
+            [
+                new FilePlace(FilePlaceKind.Pictures, Path.Combine("/home/deck", "Bilder")),
+                new FilePlace(FilePlaceKind.Downloads, Path.Combine("/home/deck", "Downloads")),
+                new FilePlace(FilePlaceKind.Home, "/home/deck"),
+                new FilePlace(FilePlaceKind.Drive, "/run/media/deck/SD", "SD"),
+            ],
+            places);
+    }
+
+    [Fact]
+    public void Windows_places_are_its_known_folders_and_Downloads_under_home()
+    {
+        var home = Path.Combine("C:", "Users", "me");
+        var pictures = Path.Combine("D:", "Pics");
+        var downloads = Path.Combine(home, "Downloads");
+        var facts = new FilePlaceFacts(FileSystemKind.Windows, home, "me", _ => null,
+            path => path == home || path == pictures || path == downloads, _ => [],
+            new Dictionary<FilePlaceKind, string> { [FilePlaceKind.Pictures] = pictures });
+
+        Assert.Equal([pictures, downloads, home], FilePlaces.Of(facts).Select(place => place.Path));
+    }
+
+    [Fact]
+    public void The_list_takes_focus_A_opens_a_folder_and_B_goes_back_then_cancels()
+    {
+        Show(Pictures);
+        Assert.True(_frames.Frame(ui => ui.HasFocus(EntryId(ui, "Holidays"))));
+
+        _frames.TapGamepad(GamepadButton.A).Frame(3);
+        Assert.Equal(Path.Combine(_root, "Holidays"), _browser.Folder);
+
+        _frames.TapGamepad(GamepadButton.B).Frame(2);
+        Assert.Equal(_root, _browser.Folder);
+        Assert.Null(_result);
+
+        _frames.TapGamepad(GamepadButton.B).Frame(2);
+        Assert.IsType<FileBrowserResult.Cancelled>(_result);
+    }
+
+    [Fact]
+    public void A_on_a_file_picks_it()
+    {
+        Show(Pictures);
+
+        _frames.TapGamepad(GamepadButton.DpadDown).Frame(2).TapGamepad(GamepadButton.A).Frame(2);
+
+        Assert.Equal(new FileBrowserResult.Picked(Path.Combine(_root, "a.JPG")), _result);
+    }
+
+    [Fact]
+    public void Up_opens_the_folder_holding_the_one_open()
+    {
+        Show(Pictures);
+        _browser.Open(Path.Combine(_root, "Holidays"));
+
+        _browser.Up();
+
+        Assert.Equal(_root, _browser.Folder);
+    }
+
+    [Fact]
+    public void Saving_over_a_file_is_asked_first_and_Replace_picks_it()
+    {
+        Show(new FileBrowserRequest.Save("Save", "b", [".png"]));
+
+        _frames.ClickOn(Selector.OfRole(SemanticRole.Button, "Save")).Frame(40);
+        Assert.Null(_result);
+        Assert.True(_frames.Drew("Replace b.png?"));
+
+        _frames.ClickOn(Selector.OfRole(SemanticRole.Button, "Replace")).Frame(2);
+
+        Assert.Equal(new FileBrowserResult.Picked(Path.Combine(_root, "b.png")), _result);
+    }
+
+    [Fact]
+    public void A_new_name_saves_at_once_and_a_file_pressed_puts_its_name_in_the_field()
+    {
+        Show(new FileBrowserRequest.Save("Save", "fresh", [".png"]));
+        _frames.ClickOn(Selector.OfRole(SemanticRole.Button, "b.png")).Frame(2);
+        Assert.Equal("b.png", _browser.Name);
+        _browser.Rename("fresh");
+
+        _frames.ClickOn(Selector.OfRole(SemanticRole.Button, "Save")).Frame(2);
+
+        Assert.Equal(new FileBrowserResult.Picked(Path.Combine(_root, "fresh.png")), _result);
+    }
+
+    private static int EntryId(Ui ui, string name)
+    {
+        using (ui.UniqueId(ui.GetId("file-browser")))
+        using (ui.Id(name))
+            return ui.GetId("entry");
+    }
+}
