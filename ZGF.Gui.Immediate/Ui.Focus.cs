@@ -14,8 +14,9 @@ public enum FocusDirection
 public abstract partial class Ui
 {
     /// <summary>The room, in points, focus scrolling leaves between the focused element and the edge of a scroll it
-    /// is brought into, where the scroll is big enough for it.</summary>
-    private const float FocusScrollMargin = 20f;
+    /// is brought into, where the scroll is big enough for it: 20 unless set, more where a focus ring stands outside what
+    /// has focus or the scroll's edge fades out. Kept across frames.</summary>
+    public float FocusScrollMargin { get; set; } = 20f;
 
     /// <summary>A stop recorded this frame: its id, whether it takes text, the element open when it was recorded,
     /// whose ancestors are what clip and scroll it, and the innermost <see cref="FocusGroup(int)"/> it is in, or 0.</summary>
@@ -442,7 +443,7 @@ public abstract partial class Ui
     /// <summary>How far a scroll showing <paramref name="viewStart"/> to <paramref name="viewEnd"/> must move to show
     /// <paramref name="itemStart"/> to <paramref name="itemEnd"/> whole with <see cref="FocusScrollMargin"/> round it,
     /// or as much margin as the view has room for; an item too big for the view shows its start.</summary>
-    private static float IntoViewWithMargin(float viewStart, float viewEnd, float itemStart, float itemEnd)
+    private float IntoViewWithMargin(float viewStart, float viewEnd, float itemStart, float itemEnd)
     {
         var margin = Math.Clamp((viewEnd - viewStart - (itemEnd - itemStart)) / 2f, 0f, FocusScrollMargin);
         return IntoView(viewStart + margin, viewEnd - margin, itemStart, itemEnd);
