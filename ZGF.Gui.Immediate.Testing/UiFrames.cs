@@ -347,6 +347,13 @@ public sealed class UiFrames<TState> where TState : class, IUiState
         return this;
     }
 
+    /// <summary><paramref name="key"/>, held, repeats once, as the platform repeats a key held down.</summary>
+    public UiFrames<TState> RepeatKey(KeyboardKey key, KeyModifiers modifiers = KeyModifiers.None)
+    {
+        _driver.RepeatKey(key, modifiers);
+        return this;
+    }
+
     /// <summary>Gamepad <paramref name="button"/> goes down, connecting a pad if none is, and stays down until
     /// <see cref="ReleaseGamepad"/>; one that repeats repeats as the clock moves.</summary>
     public UiFrames<TState> PressGamepad(GamepadButton button)

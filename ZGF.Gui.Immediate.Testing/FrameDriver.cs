@@ -224,6 +224,8 @@ internal sealed class FrameDriver<TState> where TState : class, IUiState
 
     public void ReleaseKey(KeyboardKey key, KeyModifiers modifiers) => _pending.Key(key, InputAction.Release, modifiers);
 
+    public void RepeatKey(KeyboardKey key, KeyModifiers modifiers) => _pending.Key(key, InputAction.Repeat, modifiers);
+
     public void Key(Shortcut shortcut)
     {
         Key(shortcut.First.Key, shortcut.First.Held);

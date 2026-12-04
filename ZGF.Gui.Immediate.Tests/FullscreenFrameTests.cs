@@ -1,3 +1,5 @@
+using ZGF.Desktop;
+using ZGF.KeyboardModule;
 using ZGF.Gui.Immediate.Testing;
 
 namespace ZGF.Gui.Immediate.Tests;
@@ -17,5 +19,18 @@ public sealed class FullscreenFrameTests
 
         frames.Frame(ui => ui.LeaveFullscreen());
         Assert.False(frames.RequestedFullscreen);
+    }
+}
+
+public sealed class KeyRepeatFrameTests
+{
+    [Fact]
+    public void A_key_held_repeats_as_strokes_marked_repeats()
+    {
+        var frames = new UiFrames(new DefaultUiState(), body: static _ => { });
+
+        frames.RepeatKey(KeyboardKey.F11);
+
+        Assert.Equal([new KeyStroke(KeyboardKey.F11, true, KeyModifiers.None)], frames.Frame(ui => ui.Input.Keys.AsSpan().ToArray()));
     }
 }
