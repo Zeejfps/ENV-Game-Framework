@@ -48,6 +48,20 @@ public sealed class FocusDirectionTests
     }
 
     [Fact]
+    public void The_focused_stop_tells_where_it_was_laid_out_and_nothing_focused_tells_nothing()
+    {
+        _stops.AddRange([new("first", 10f, 20f), new("second", 300f, 200f, 60f, 30f)]);
+        _frames.Frame();
+        Assert.False(_frames.Frame(ui => ui.TryGetFocusRect(out _)));
+
+        EnterAt("first");
+        Press(GamepadButton.DpadRight);
+
+        var rect = _frames.Frame(ui => ui.TryGetFocusRect(out var at) ? at : default);
+        Assert.Equal(new UiRect(300f, 200f, 60f, 30f), rect);
+    }
+
+    [Fact]
     public void A_stop_in_the_beam_wins_over_a_nearer_one_out_of_it()
     {
         _stops.AddRange([new("from", 0f, 100f), new("near", 60f, 160f), new("beam", 300f, 100f)]);

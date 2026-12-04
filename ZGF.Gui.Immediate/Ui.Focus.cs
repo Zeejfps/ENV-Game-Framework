@@ -132,6 +132,14 @@ public abstract partial class Ui
     /// <inheritdoc cref="FocusInto(int, bool)"/>
     public void FocusInto(string groupId, bool remembered = true) => FocusInto(GetId(groupId), remembered);
 
+    /// <summary>Where the stop holding focus was laid out, as <see cref="TryGetRect"/> tells it; false while nothing holds
+    /// focus or it has not been laid out, as on the frame it is first recorded.</summary>
+    public bool TryGetFocusRect(out UiRect rect)
+    {
+        rect = default;
+        return _focused != 0 && TryGetRect(_focused, out rect);
+    }
+
     /// <summary>Whether what is being recorded is in the topmost <see cref="Layer"/>, so it takes keys and the
     /// gamepad: false under a dialog, a menu or anything else open over it.</summary>
     public bool InTopLayer => _block == InputBlock.None;
