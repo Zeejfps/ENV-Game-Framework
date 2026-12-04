@@ -178,6 +178,15 @@ public sealed partial record UiTheme
     /// widget's border.</summary>
     public float FocusRingInset { get; init; }
 
+    /// <summary>How far outside a widget's edge its focus ring stands, the room between filled with
+    /// <see cref="FocusRingGapColor"/>, so the ring reads the same on any fill or picture, a filled button in the
+    /// accent included; zero draws the ring on the widget, <see cref="FocusRingInset"/> inside its edge. Standing
+    /// outside, it is drawn over the widget's content and outside its own clip.</summary>
+    public float FocusRingGap { get; init; }
+
+    /// <summary>The band between a widget's edge and a focus ring standing <see cref="FocusRingGap"/> outside it.</summary>
+    public uint FocusRingGapColor { get => Or(field, Background); init; }
+
     /// <summary>The thickness of a selected tab's marker.</summary>
     public float ActiveIndicatorWidth { get; init; } = 2f;
 

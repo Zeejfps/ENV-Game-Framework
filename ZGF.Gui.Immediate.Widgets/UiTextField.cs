@@ -102,11 +102,12 @@ public static partial class UiWidgets
         return theme.Field;
     }
 
-    /// <summary>The field's outline: the focus color while focused, stronger while hovered, and for a
+    /// <summary>The field's outline: the focus color while focused, unless the theme rings focus outside the
+    /// field (<see cref="UiTheme.FocusRingGap"/>, drawn by <see cref="FocusRing"/>), stronger while hovered, and for a
     /// cell none otherwise. The width stays, so the text does not move.</summary>
     private static uint FieldBorder(UiTheme theme, FieldLook look, bool focused, bool hovered)
     {
-        if (focused)
+        if (focused && theme.FocusRingGap <= 0f)
             return theme.FocusRing;
         if (hovered)
             return theme.BorderStrong;
@@ -319,6 +320,8 @@ public static partial class UiWidgets
             Radius = inline ? theme.RadiusSmall : theme.CornerRadius,
         }))
         {
+            if (editing && theme.FocusRingGap > 0f)
+                FocusRing(ui, inline ? theme.RadiusSmall : theme.CornerRadius);
             if (leadingIcon != null)
                 ui.Glyph(leadingIcon.Value, theme.TextMuted, theme.IconSize, new Box { Width = theme.IconSize });
 

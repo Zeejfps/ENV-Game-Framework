@@ -13,6 +13,10 @@ internal struct Element
     public int FirstPaint;
     public int LastPaint;
 
+    /// <summary>The paints run after the element's children, outside its own clip: <see cref="Ui.PaintOver{TState}"/>.</summary>
+    public int FirstOverPaint;
+    public int LastOverPaint;
+
     public bool Horizontal;
     public Sizing Width;
     public Sizing Height;
@@ -204,6 +208,7 @@ internal sealed class LayoutTree
         ref var e = ref this[index];
         e.FirstChild = e.LastChild = e.NextSibling = -1;
         e.FirstPaint = e.LastPaint = -1;
+        e.FirstOverPaint = e.LastOverPaint = -1;
         if (e.Parent < 0) return index;
 
         ref var parent = ref this[e.Parent];
@@ -225,6 +230,18 @@ internal sealed class LayoutTree
         else
             e.FirstPaint = index;
         e.LastPaint = index;
+    }
+
+    public void AddPaintOver(int element, PaintCommand command)
+    {
+        var index = _paints.Count;
+        _paints.Add(new PaintEntry { Command = command, Next = -1 });
+        ref var e = ref this[element];
+        if (e.LastOverPaint >= 0)
+            CollectionsMarshal.AsSpan(_paints)[e.LastOverPaint].Next = index;
+        else
+            e.FirstOverPaint = index;
+        e.LastOverPaint = index;
     }
 
     /// <summary>Where popup <paramref name="layer"/> is drawn: onto its own canvas, whose origin
@@ -541,6 +558,9 @@ internal sealed class LayoutTree
             _canvas.PopClip();
         }
 
+        if (drawn)
+            RunOverPaints(ref e, rect, z);
+
         if (faded)
             Unfade(outerOpacity);
         if (transformed)
@@ -605,6 +625,17 @@ internal sealed class LayoutTree
     private void RunPaints(ref Element e, UiRect rect, int z)
     {
         for (var p = e.FirstPaint; p >= 0; p = _paints[p].Next)
+        {
+            _painter.Begin(rect, PaintClip, z, _canvas, _origin);
+            _paints[p].Command.Run(_painter);
+        }
+    }
+
+    /// <summary>Runs what <see cref="Ui.PaintOver{TState}"/> recorded on the element: over its children in the flow, and
+    /// outside its own clip, inside its ancestors'.</summary>
+    private void RunOverPaints(ref Element e, UiRect rect, int z)
+    {
+        for (var p = e.FirstOverPaint; p >= 0; p = _paints[p].Next)
         {
             _painter.Begin(rect, PaintClip, z, _canvas, _origin);
             _paints[p].Command.Run(_painter);

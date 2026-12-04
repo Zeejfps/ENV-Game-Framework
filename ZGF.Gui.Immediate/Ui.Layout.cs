@@ -354,6 +354,12 @@ public abstract partial class Ui
     public void Paint<TState>(TState state, Action<UiPainter, TState> paint) =>
         _tree.AddPaint(_open.Peek(), PaintCommand<TState>.Rent(state, paint));
 
+    /// <summary>Paints custom content on the element being recorded after its children in the flow (floating ones are
+    /// drawn later still) and outside its own clip, inside its ancestors': for what stands around the element, as an
+    /// exterior focus ring around a picture that clips its corners. Otherwise as <see cref="Paint{TState}"/>.</summary>
+    public void PaintOver<TState>(TState state, Action<UiPainter, TState> paint) =>
+        _tree.AddPaintOver(_open.Peek(), PaintCommand<TState>.Rent(state, paint));
+
     /// <summary>Convenience form of <see cref="Paint{TState}"/>; a capturing lambda allocates
     /// every frame.</summary>
     public void Paint(Action<UiPainter> paint) => Paint(paint, static (painter, p) => p(painter));

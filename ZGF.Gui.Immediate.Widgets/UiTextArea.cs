@@ -146,15 +146,19 @@ public static partial class UiWidgets
             BorderWidth = theme.BorderWidth,
             Radius = theme.CornerRadius,
         }))
-        using (ui.Scroll(scrollId, ScrollAxes.Vertical, new Box { Height = Sizing.Fit(minLines * lineHeight, maxLines * lineHeight), Gap = 0f },
-            showBars: false))
-        using (ui.Column(new Box { Width = Sizing.Grow(), Gap = 0f }))
         {
-            ui.Paint(paint, static (painter, p) => PaintArea(painter, p));
-            if (shown.Length > 0)
-                ui.Text(shown, wrap: true);
-            else if (placeholder != null)
-                ui.Text(placeholder, color: theme.TextMuted, wrap: true);
+            if (editing && theme.FocusRingGap > 0f)
+                FocusRing(ui, theme.CornerRadius);
+            using (ui.Scroll(scrollId, ScrollAxes.Vertical, new Box { Height = Sizing.Fit(minLines * lineHeight, maxLines * lineHeight), Gap = 0f },
+                showBars: false))
+            using (ui.Column(new Box { Width = Sizing.Grow(), Gap = 0f }))
+            {
+                ui.Paint(paint, static (painter, p) => PaintArea(painter, p));
+                if (shown.Length > 0)
+                    ui.Text(shown, wrap: true);
+                else if (placeholder != null)
+                    ui.Text(placeholder, color: theme.TextMuted, wrap: true);
+            }
         }
         return submitted;
     }

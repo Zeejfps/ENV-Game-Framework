@@ -363,12 +363,25 @@ public static partial class UiWidgets
         }
     }
 
-    /// <summary>Paints <see cref="UiTheme.FocusRing"/> inside the element being recorded, rounded by
+    /// <summary>Paints <see cref="UiTheme.FocusRing"/> on the element being recorded, rounded by
     /// <paramref name="radius"/>, without changing its layout — for a widget of an app's own that
-    /// holds focus while <see cref="Ui.FocusVisible"/>.</summary>
+    /// holds focus while <see cref="Ui.FocusVisible"/>: inside its edge, or, where the theme sets a
+    /// <see cref="UiTheme.FocusRingGap"/>, that far outside it over a band of <see cref="UiTheme.FocusRingGapColor"/>,
+    /// drawn over its content and outside its own clip.</summary>
     public static void FocusRing(this Ui ui, float radius)
     {
         var theme = ui.Theme;
+        if (theme.FocusRingGap > 0f)
+        {
+            ui.PaintOver((theme.FocusRing, theme.FocusRingWidth, theme.FocusRingGap, theme.FocusRingGapColor, radius), static (p, s) =>
+            {
+                var gap = OutsetRect(p.Rect, s.FocusRingGap);
+                p.FillRect(gap, 0u, s.radius + s.FocusRingGap, s.FocusRingGapColor, s.FocusRingGap);
+                var reach = s.FocusRingGap + s.FocusRingWidth;
+                p.FillRect(OutsetRect(p.Rect, reach), 0u, s.radius + reach, s.FocusRing, s.FocusRingWidth);
+            });
+            return;
+        }
         ui.Paint((theme.FocusRing, theme.FocusRingWidth, theme.FocusRingInset, radius), static (p, s) =>
         {
             var r = p.Rect;
@@ -377,6 +390,9 @@ public static partial class UiWidgets
                 s.FocusRing, s.FocusRingWidth);
         });
     }
+
+    /// <summary><paramref name="rect"/> grown by <paramref name="by"/> on every side.</summary>
+    private static UiRect OutsetRect(UiRect rect, float by) => new(rect.X - by, rect.Y - by, rect.Width + by * 2f, rect.Height + by * 2f);
 
     /// <summary>An <see cref="Ui.Interact(int)"/> that shows the hand cursor while the pointer is
     /// over it: a click target that takes no keyboard focus.</summary>
