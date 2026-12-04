@@ -104,10 +104,15 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
     private volatile bool _disposed;
     private (int X, int Y, int Width, int Height) _normalBounds;
 
-    /// <summary>While the window is fullscreen by <see cref="Ui.EnterFullscreen"/>, whether it was maximized before,
-    /// to be again on leaving; null while it is not. <see cref="_normalBounds"/> is not tracked meanwhile, so it keeps
-    /// the bounds it goes back to.</summary>
-    private bool? _maximizedBeforeFullscreen;
+    /// <summary>The window made fullscreen by <see cref="Ui.EnterFullscreen"/>, and how to put it back.
+    /// <see cref="_normalBounds"/> is not tracked meanwhile, so it keeps the bounds it goes back to.</summary>
+    private readonly WindowFullscreen _fullscreen = new();
+
+    /// <summary>Whether the window was maximized before it was made fullscreen; null while it is not fullscreen. Under
+    /// automation, which shows no window, the request is taken as done here alone.</summary>
+    private bool? MaximizedBeforeFullscreen => _automatedFullscreen ?? _fullscreen.MaximizedBefore;
+
+    private bool? _automatedFullscreen;
 
     /// <summary>Opens the window of <paramref name="app"/>, which <see cref="Run"/> then runs in it; with
     /// <paramref name="automation"/>, in automation mode, driven through <see cref="Automation"/>. Call it on the
@@ -268,7 +273,7 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
 
     public WindowBounds WindowBounds =>
         _closedBounds ?? new(_normalBounds.X, _normalBounds.Y, _normalBounds.Width, _normalBounds.Height,
-            _maximizedBeforeFullscreen ?? _window.IsMaximized);
+            MaximizedBeforeFullscreen ?? _window.IsMaximized);
 
     /// <summary>The bounds the window was left at as it closed, from when it is hidden for the app's shutdown.</summary>
     private WindowBounds? _closedBounds;
@@ -575,7 +580,7 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
     /// buttons are there, and how much of the window's top lies off the screen.</summary>
     private void ShowCaptionButtonsToUi()
     {
-        _ui.IsFullscreen = _maximizedBeforeFullscreen != null;
+        _ui.IsFullscreen = MaximizedBeforeFullscreen != null;
         _ui.CanDrawTitleBar = _window.CanExtendIntoTitleBar && !_ui.IsFullscreen;
         _ui.CaptionButtons = CaptionButtonsInUiSpace();
         _ui.CaptionButtonState = _window.CaptionButtonState;
@@ -600,7 +605,7 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
         if (!_window.CanExtendIntoTitleBar)
             return;
         // A fullscreen window has no title bar: its drag areas and caption buttons would move or close it from its edge.
-        var background = _maximizedBeforeFullscreen == null ? _ui.TitleBarBackground : null;
+        var background = MaximizedBeforeFullscreen == null ? _ui.TitleBarBackground : null;
         ListDragAreasOnWindow();
         ListCaptionButtonsOnWindow();
         if (IsTitleBarShown(background))
@@ -691,7 +696,7 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
             return;
         }
         // A fullscreen window is only minimized; restored or maximized, it would leave fullscreen behind the frame's back.
-        if (_maximizedBeforeFullscreen != null && _ui.RequestedWindowState != WindowState.Minimized)
+        if (MaximizedBeforeFullscreen != null && _ui.RequestedWindowState != WindowState.Minimized)
             return;
         switch (_ui.RequestedWindowState)
         {
@@ -712,30 +717,26 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
     private void ApplyRequestedFullscreen()
     {
         var requested = _ui.RequestedFullscreen;
-        if (requested == null || requested.Value == (_maximizedBeforeFullscreen != null))
+        if (requested == null || requested.Value == (MaximizedBeforeFullscreen != null))
             return;
         if (_automation != null)
         {
             _automation.Record(new AutomationEffect.FullscreenRequested(requested.Value));
-            _maximizedBeforeFullscreen = requested.Value ? _window.IsMaximized : null;
+            _automatedFullscreen = requested.Value ? _window.IsMaximized : null;
             RequestRedraw();
             return;
         }
         if (requested.Value)
         {
             TrackBounds();
-            _maximizedBeforeFullscreen = _window.IsMaximized;
-            _window.EnterFullscreen();
-            if (!_window.IsFullscreen)
-                _maximizedBeforeFullscreen = null;
+            _fullscreen.Enter(_window, _normalBounds.X, _normalBounds.Y, _normalBounds.Width, _normalBounds.Height, _titleBar);
+            if (_fullscreen.IsFullscreen)
+                _titleBar = null;
         }
         else
         {
-            var maximize = _maximizedBeforeFullscreen == true;
-            _window.LeaveFullscreen(_normalBounds.X, _normalBounds.Y, _normalBounds.Width, _normalBounds.Height);
-            _maximizedBeforeFullscreen = null;
-            if (maximize)
-                _window.Maximize();
+            _titleBar = _fullscreen.Leave(_window);
+            TrackBounds();
         }
         RequestRedraw();
     }
@@ -1488,7 +1489,7 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
 
     private void TrackBounds()
     {
-        if (_window.IsMaximized || _maximizedBeforeFullscreen != null || _window.Width <= 0 || _window.Height <= 0) return;
+        if (_window.IsMaximized || MaximizedBeforeFullscreen != null || _window.Width <= 0 || _window.Height <= 0) return;
         _window.GetPosition(out var x, out var y);
         _normalBounds = (x, y, _window.Width, _window.Height);
     }

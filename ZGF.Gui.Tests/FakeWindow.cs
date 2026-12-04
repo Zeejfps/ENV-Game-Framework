@@ -194,7 +194,21 @@ internal sealed class FakeWindow : IWindow
     public TitleBarContent? TitleBar { get; private set; }
     public RectI CaptionButtons { get; set; }
     public CaptionButtonState CaptionButtonState { get; set; }
-    public void ExtendIntoTitleBar(TitleBarContent? content) => TitleBar = content;
+
+    /// <summary>How tall the title bar the content reaches under is, as Windows 11 has it: a shown window keeps its place
+    /// as the content starts or stops reaching under it, so the content moves up and grows by this, or the other way.
+    /// 0, the default, leaves the content where it is.</summary>
+    public int TitleBarHeight { get; set; }
+
+    public void ExtendIntoTitleBar(TitleBarContent? content)
+    {
+        var reached = TitleBar != null;
+        TitleBar = content;
+        if (IsFullscreen || reached == (content != null) || TitleBarHeight == 0) return;
+        var by = content != null ? TitleBarHeight : -TitleBarHeight;
+        PositionY -= by;
+        Height += by;
+    }
     public void RequestRedraw() => NeedsRedraw = true;
 
     public string GetClipboardText() => string.Empty;
