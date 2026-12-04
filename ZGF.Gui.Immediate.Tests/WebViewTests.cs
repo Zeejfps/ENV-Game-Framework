@@ -242,6 +242,89 @@ public sealed class WebViewTests
         Assert.Empty(_frames.Canvas.ImageIds);
     }
 
+    [Fact]
+    public void A_popup_is_drawn_over_the_frame_where_it_is_shown_once_it_has_a_frame_and_goes_once_hidden()
+    {
+        _frames.Frame();
+        _web.Sink!.OnPixels(200, 100, new byte[200 * 100 * 4]);
+        var popup = WebPopup.Inside(new WebRect(150f, 70f, 80f, 60f), 200f, 100f);
+        _web.Sink.OnPopup(popup);
+        _frames.Frame();
+        Assert.Single(_frames.Canvas.Images);
+
+        _web.Sink.OnPopupPixels(80, 60, new byte[80 * 60 * 4]);
+        _frames.Frame();
+
+        Assert.Equal(2, _frames.Canvas.Images.Count);
+        var drawn = _frames.ToUi(_frames.Canvas.Images[1].Inputs.Position);
+        Assert.Equal(new UiRect(Page.X + 120f, Page.Y + 40f, 80f, 60f), drawn);
+
+        _web.Sink.OnPopup(null);
+        _frames.Frame();
+        Assert.Single(_frames.Canvas.Images);
+        Assert.False(_page!.PopupShown);
+    }
+
+    [Fact]
+    public void A_press_on_a_popup_moved_inside_the_view_reaches_it_where_the_page_placed_it()
+    {
+        _frames.Frame();
+        _web.Sink!.OnPixels(200, 100, new byte[200 * 100 * 4]);
+        _web.Sink.OnPopup(WebPopup.Inside(new WebRect(150f, 70f, 80f, 60f), 200f, 100f));
+        _web.Sink.OnPopupPixels(80, 60, new byte[80 * 60 * 4]);
+        _frames.Frame();
+
+        ClickPage(130f, 50f);
+
+        Assert.Contains("move 160,80", View.Events);
+    }
+
+    [Fact]
+    public void The_page_says_whether_a_field_has_focus_as_its_view_tells_it()
+    {
+        _frames.Frame();
+        Assert.IsType<WebEditableFocus.None>(_page!.EditableFocus);
+
+        View.Focus(new WebEditableFocus.Field(null, MultiLine: false));
+
+        Assert.Equal(new WebEditableFocus.Field(null, false), _page.EditableFocus);
+    }
+
+    [Fact]
+    public void Text_typed_on_a_keyboard_reaches_the_page_as_its_own_keys_and_focuses_its_view()
+    {
+        _frames.Frame();
+
+        _page!.Type([new TextEdit.Type("a")]);
+
+        Assert.Equal(["focus True", "key RawKeyDown 65", "key Char 97", "key KeyUp 65"],
+            View.Events.Where(e => IsKey(e) || e.StartsWith("focus")).ToArray());
+    }
+
+    [Fact]
+    public void The_pad_moves_through_a_pages_controls_by_tab_and_presses_with_space()
+    {
+        _frames.Frame();
+        var keyboard = false;
+        _frames.Body = ui =>
+        {
+            keyboard |= ui.Follow(_page!, new ZGF.Geometry.PointF(100f, 50f));
+            Body(ui);
+        };
+        ClickPage(10f, 10f);
+        View.Events.Clear();
+
+        _frames.TapGamepad(ZGF.Desktop.GamepadButton.DpadDown).Frame();
+        _frames.TapGamepad(ZGF.Desktop.GamepadButton.A).Frame();
+        Assert.Equal(["key RawKeyDown 9", "key KeyUp 9", "key RawKeyDown 32", "key Char 32", "key KeyUp 32"],
+            View.Events.Where(IsKey).ToArray());
+        Assert.False(keyboard);
+
+        View.Focus(new WebEditableFocus.Field(null, false));
+        _frames.TapGamepad(ZGF.Desktop.GamepadButton.A).Frame();
+        Assert.True(keyboard);
+    }
+
     private static bool IsKey(string e) => e.StartsWith("key ");
 
     private static bool IsPointerOrFocus(string e) => e.StartsWith("move") || e.StartsWith("down") || e.StartsWith("up") || e.StartsWith("focus");
@@ -268,6 +351,9 @@ public sealed class WebViewTests
         public event Action<string>? TitleChanged { add { } remove { } }
         public event Action<string>? UrlChanged { add { } remove { } }
         public event Action<WebCursor>? CursorChanged { add { } remove { } }
+        public event Action<WebEditableFocus>? EditableFocusChanged;
+
+        public void Focus(WebEditableFocus focus) => EditableFocusChanged?.Invoke(focus);
 
         public void Navigate(string url) => Events.Add($"navigate {url}");
         public void LoadHtml(string html, string baseUrl = "about:blank") => Events.Add("html");

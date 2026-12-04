@@ -1,4 +1,5 @@
 using Xilium.CefGlue;
+using ZGF.Gui;
 
 namespace ZGF.WebView.Cef;
 
@@ -24,7 +25,7 @@ internal sealed class CefWebViewClient : CefClient
         _renderHandler = new RenderHandler(owner);
         _lifeSpanHandler = new LifeSpanHandler(owner);
         _displayHandler = new DisplayHandler(owner);
-        _loadHandler = new LoadHandler();
+        _loadHandler = new LoadHandler(owner);
         _requestHandler = new RequestHandler(owner);
         _keyboardHandler = new KeyboardHandler();
     }
@@ -74,8 +75,15 @@ internal sealed class CefWebViewClient : CefClient
             allow(request.Method, request.Url) ? CefReturnValue.Continue : CefReturnValue.Cancel;
     }
 
-    private sealed class LoadHandler : CefLoadHandler
+    private sealed class LoadHandler(CefWebView owner) : CefLoadHandler
     {
+        // A new document in the top frame: nothing of the last one has focus.
+        protected override void OnLoadStart(CefBrowser browser, CefFrame frame, CefTransitionType transitionType)
+        {
+            if (frame.IsMain)
+                owner.OnPageReplaced();
+        }
+
         protected override void OnLoadError(
             CefBrowser browser, CefFrame frame, CefErrorCode errorCode, string errorText, string failedUrl)
         {
@@ -100,7 +108,23 @@ internal sealed class CefWebViewClient : CefClient
             _owner.RaiseMessage(arguments.GetString(0));
             return true;
         }
+        if (message.Name == ZgfCefRenderApp.FocusMessage && arguments != null && arguments.Count >= 3)
+        {
+            _owner.OnFocusReport(arguments.GetString(0), FocusOf(arguments));
+            return true;
+        }
         return false;
+    }
+
+    // Bounds come only from the top frame, in device pixels.
+    private WebEditableFocus FocusOf(CefListValue arguments)
+    {
+        if (!arguments.GetBool(1))
+            return new WebEditableFocus.None();
+        WebRect? bounds = arguments.Count >= 7
+            ? _owner.ToLogical(arguments.GetInt(3), arguments.GetInt(4), arguments.GetInt(5), arguments.GetInt(6))
+            : null;
+        return new WebEditableFocus.Field(bounds, arguments.GetBool(2));
     }
 
     private sealed class RenderHandler(CefWebView owner) : CefRenderHandler
@@ -122,7 +146,9 @@ internal sealed class CefWebViewClient : CefClient
             CefBrowser browser, CefPaintElementType type, CefRectangle[] dirtyRects, CefAcceleratedPaintInfo info) =>
             owner.OnAcceleratedPaint(type, info);
 
-        protected override void OnPopupSize(CefBrowser browser, CefRectangle rect) { }
+        protected override void OnPopupShow(CefBrowser browser, bool show) => owner.OnPopupShow(show);
+
+        protected override void OnPopupSize(CefBrowser browser, CefRectangle rect) => owner.OnPopupSize(rect);
 
         protected override void OnScrollOffsetChanged(CefBrowser browser, double x, double y) { }
 

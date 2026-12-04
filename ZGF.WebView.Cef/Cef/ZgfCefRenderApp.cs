@@ -22,6 +22,11 @@ public sealed class ZgfCefRenderApp : CefApp
     /// <summary>Key of the browser's extra info listing the scripts run before each frame's own, subframes included.</summary>
     public const string FrameStartScriptsKey = "zgf_frame_start_scripts";
 
+    /// <summary>Process message each frame sends the browser process as focus moves within it: the frame's identifier,
+    /// whether what gained focus takes text, whether it takes several lines, and, for the top frame alone, its bounds in
+    /// device pixels (x, y, width, height).</summary>
+    public const string FocusMessage = "zgf_focus";
+
     private readonly ZgfRenderProcessHandler _renderProcessHandler = new();
 
     protected override CefRenderProcessHandler GetRenderProcessHandler() => _renderProcessHandler;
@@ -53,6 +58,38 @@ public sealed class ZgfCefRenderApp : CefApp
         {
             _documentStartScripts.Remove(browser.Identifier);
             _frameStartScripts.Remove(browser.Identifier);
+        }
+
+        // Called in the process rendering the frame focus moved in, so a cross-origin frame running in a process of its own
+        // reports from there; each report says which frame it is, as reports from two processes can cross.
+        protected override void OnFocusedNodeChanged(CefBrowser browser, CefFrame frame, CefDomNode node)
+        {
+            if (frame == null)
+                return;
+            using var message = CefProcessMessage.Create(FocusMessage);
+            var list = message.Arguments;
+            if (list == null)
+                return;
+            list.SetString(0, frame.IdentifierText);
+            if (node == null || !node.IsEditable)
+            {
+                list.SetBool(1, false);
+                list.SetBool(2, false);
+            }
+            else
+            {
+                list.SetBool(1, true);
+                list.SetBool(2, string.Equals(node.ElementTagName, "TEXTAREA", StringComparison.OrdinalIgnoreCase));
+                if (frame.IsMain)
+                {
+                    var bounds = node.GetElementBounds();
+                    list.SetInt(3, bounds.X);
+                    list.SetInt(4, bounds.Y);
+                    list.SetInt(5, bounds.Width);
+                    list.SetInt(6, bounds.Height);
+                }
+            }
+            frame.SendProcessMessage(CefProcessId.Browser, message);
         }
 
         protected override void OnContextCreated(CefBrowser browser, CefFrame frame, CefV8Context context)

@@ -30,6 +30,10 @@ internal sealed class CefWebView : IWebView
     private bool _disposed;
 
     private byte[] _pixels = [];
+    private byte[] _popupPixels = [];
+    private WebRect? _popupPlaced;
+    private bool _popupShown;
+    private readonly EditableFocusTracker _editableFocus = new();
     private PaintPath _paintPath = new PaintPath.Software();
     private PaintStats _stats;
     private bool _reportedImportFailure;
@@ -54,6 +58,7 @@ internal sealed class CefWebView : IWebView
     public event Action<string>? TitleChanged;
     public event Action<string>? UrlChanged;
     public event Action<WebCursor>? CursorChanged;
+    public event Action<WebEditableFocus>? EditableFocusChanged;
 
     // --- Creation (driven by CefRuntimeHost once CEF is initialised) -----------
 
@@ -221,17 +226,29 @@ internal sealed class CefWebView : IWebView
 
     internal unsafe void OnPaint(CefPaintElementType type, IntPtr buffer, int width, int height)
     {
-        if (_disposed || type != CefPaintElementType.View || width <= 0 || height <= 0)
-            return; // Popup element (e.g. <select> dropdown) compositing is deferred (plan decision 9).
+        if (_disposed || width <= 0 || height <= 0)
+            return;
+        if (type == CefPaintElementType.Popup)
+        {
+            if (_popupShown)
+                _frames.OnPopupPixels(width, height, Swizzle(ref _popupPixels, (byte*)buffer, width, height));
+            return;
+        }
+        if (type != CefPaintElementType.View)
+            return;
 
         var started = Stopwatch.GetTimestamp();
-        var needed = width * height * 4;
-        if (_pixels.Length < needed)
-            _pixels = new byte[needed];
+        _frames.OnPixels(width, height, Swizzle(ref _pixels, (byte*)buffer, width, height));
+        RecordPaint(started, "software", width, height);
+    }
 
-        // CEF hands a top-left-origin BGRA buffer; swizzle to RGBA.
-        var src = (byte*)buffer;
-        fixed (byte* dstPtr = _pixels)
+    // CEF hands a top-left-origin BGRA buffer; swizzle to RGBA.
+    private static unsafe ReadOnlySpan<byte> Swizzle(ref byte[] pixels, byte* src, int width, int height)
+    {
+        var needed = width * height * 4;
+        if (pixels.Length < needed)
+            pixels = new byte[needed];
+        fixed (byte* dstPtr = pixels)
         {
             var px = width * height;
             for (var i = 0; i < px; i++)
@@ -242,14 +259,63 @@ internal sealed class CefWebView : IWebView
                 dstPtr[i * 4 + 3] = src[i * 4 + 3];
             }
         }
-
-        _frames.OnPixels(width, height, _pixels.AsSpan(0, needed));
-        RecordPaint(started, "software", width, height);
+        return pixels.AsSpan(0, needed);
     }
+
+    // A popup (a <select>'s list) is shown, placed and painted apart from the page; the sink draws it over the page's frame.
+    internal void OnPopupShow(bool show)
+    {
+        _popupShown = show;
+        if (show)
+        {
+            PlacePopup();
+            return;
+        }
+        _popupPlaced = null;
+        _frames.OnPopup(null);
+        // Chromium repaints the page under where the popup was only as it needs; ask for it now.
+        _browserHost?.Invalidate(CefPaintElementType.View);
+    }
+
+    internal void OnPopupSize(CefRectangle rect)
+    {
+        _popupPlaced = new WebRect(rect.X, rect.Y, rect.Width, rect.Height);
+        PlacePopup();
+    }
+
+    private void PlacePopup()
+    {
+        if (!_popupShown || _popupPlaced == null)
+            return;
+        _frames.OnPopup(WebPopup.Inside(_popupPlaced.Value, _logicalWidth, _logicalHeight));
+    }
+
+    internal void OnPageReplaced()
+    {
+        if (_editableFocus.Reset())
+            EditableFocusChanged?.Invoke(_editableFocus.Current);
+    }
+
+    internal void OnFocusReport(string frame, WebEditableFocus focus)
+    {
+        if (_editableFocus.Report(frame, focus))
+            EditableFocusChanged?.Invoke(_editableFocus.Current);
+    }
+
+    /// <summary>A rectangle in device pixels, as the render process measures one, in the view's logical points.</summary>
+    internal WebRect ToLogical(int x, int y, int width, int height) => new(x / _dpi, y / _dpi, width / _dpi, height / _dpi);
 
     internal void OnAcceleratedPaint(CefPaintElementType type, in CefAcceleratedPaintInfo info)
     {
-        if (_disposed || type != CefPaintElementType.View || _paintPath is not PaintPath.Accelerated accelerated)
+        if (_disposed || _paintPath is not PaintPath.Accelerated accelerated)
+            return;
+        if (type == CefPaintElementType.Popup)
+        {
+            if (_popupShown)
+                _frames.OnPopupSharedTexture(new SharedTexture(accelerated.Kind, info.SharedTextureHandle, info.VisibleRect.Width, info.VisibleRect.Height));
+            return;
+        }
+        if (type != CefPaintElementType.View)
             return;
 
         var started = Stopwatch.GetTimestamp();
@@ -292,6 +358,7 @@ internal sealed class CefWebView : IWebView
         _logicalWidth = Math.Max(1, (int)MathF.Round(widthPx / _dpi));
         _logicalHeight = Math.Max(1, (int)MathF.Round(heightPx / _dpi));
         _browserHost?.WasResized();
+        PlacePopup();
     }
 
     // --- IWebView: navigation / scripting --------------------------------------

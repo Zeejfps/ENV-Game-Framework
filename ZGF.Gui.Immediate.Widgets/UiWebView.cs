@@ -32,9 +32,65 @@ public sealed class WebPage : IDisposable
     {
         _ui = ui;
         ImageId = "webpage:" + Guid.NewGuid().ToString("N");
+        PopupImageId = ImageId + ":popup";
         View = factory.Create(new FrameSink(this), setup);
         Background = setup.Background | 0xFF000000;
         View.CursorChanged += cursor => Cursor = CursorOf(cursor);
+        View.EditableFocusChanged += focus =>
+        {
+            EditableFocus = focus;
+            _ui.RequestFrame();
+        };
+    }
+
+    /// <summary>Whether an element that takes text has focus in the page, in any of its frames, as the view last said: for
+    /// bringing up a keyboard as a field is focused, and typing into it through <see cref="Type(IReadOnlyList{TextEdit})"/>.
+    /// </summary>
+    public WebEditableFocus EditableFocus { get; private set; } = new WebEditableFocus.None();
+
+    internal string PopupImageId { get; }
+
+    /// <summary>The popup shown over the page (a <c>&lt;select&gt;</c>'s list), once it has a frame; null while none
+    /// shows.</summary>
+    private WebPopup? _popup;
+    private bool _popupHasFrame;
+
+    internal WebPopup? Popup => _popupHasFrame ? _popup : null;
+
+    /// <summary>Whether the page has a popup open over it (a <c>&lt;select&gt;</c>'s list), which its keys move through.</summary>
+    public bool PopupShown => _popup != null;
+
+    /// <summary>Presses each of <paramref name="keys"/> in the page, down then up, with Shift held when
+    /// <paramref name="shift"/>, as its own keyboard would, to whatever has focus in it.</summary>
+    public void Press(IReadOnlyList<KeyboardKey> keys, bool shift)
+    {
+        if (_disposed)
+            return;
+        View.SetFocus(true);
+        var modifiers = shift ? WebInputModifiers.Shift : WebInputModifiers.None;
+        foreach (var key in keys)
+        {
+            var code = WebKeys.VirtualKeyOf(key);
+            var native = WebKeys.NativeKeyCodeOf(key);
+            View.SendKey(WebKeyEventKind.RawKeyDown, code, native, '\0', modifiers, isSystemKey: false);
+            if (key is KeyboardKey.Enter)
+                View.SendKey(WebKeyEventKind.Char, '\r', '\r', '\r', modifiers, isSystemKey: false);
+            else if (key is KeyboardKey.Space)
+                View.SendKey(WebKeyEventKind.Char, ' ', ' ', ' ', modifiers, isSystemKey: false);
+            View.SendKey(WebKeyEventKind.KeyUp, code, native, '\0', modifiers, isSystemKey: false);
+        }
+    }
+
+    /// <summary>Sends the page what an on-screen keyboard typing in place sent (<see cref="TextEdit"/>s), as its own key
+    /// events (<see cref="WebTyping.KeysOf(IReadOnlyList{TextEdit})"/>), to whatever element has focus in it, in whichever
+    /// frame; the view is kept focused for them though focus in the UI is on the keyboard's keys.</summary>
+    public void Type(IReadOnlyList<TextEdit> edits)
+    {
+        if (_disposed || edits.Count == 0)
+            return;
+        View.SetFocus(true);
+        foreach (var key in WebTyping.KeysOf(edits))
+            View.SendKey(key.Kind, key.WindowsKeyCode, key.NativeKeyCode, key.Character, key.Modifiers, isSystemKey: false);
     }
 
     /// <summary>The browser behind the page, to navigate, run script in, and exchange messages with.</summary>
@@ -68,6 +124,7 @@ public sealed class WebPage : IDisposable
         _disposed = true;
         View.Dispose();
         _ui.RemoveImage(ImageId);
+        _ui.RemoveImage(PopupImageId);
     }
 
     internal void Fit(UiRect rect, float pixelScale)
@@ -105,6 +162,13 @@ public sealed class WebPage : IDisposable
         _pointerInside = true;
         ui.SetCursor(Cursor);
         var at = new PointF(input.Pointer.X - rect.X, input.Pointer.Y - rect.Y);
+        // A popup drawn moved back inside the view is pressed where the page placed it.
+        var popup = Popup;
+        if (popup != null)
+        {
+            var (x, y) = popup.Value.ToPage(at.X, at.Y);
+            at = new PointF(x, y);
+        }
         var modifiers = ModifiersOf(input);
         if (at != _pointer)
         {
@@ -221,8 +285,39 @@ public sealed class WebPage : IDisposable
         _ => MouseCursor.Default,
     };
 
+    private void PlacePopup(WebPopup? popup)
+    {
+        _popup = popup;
+        if (popup == null)
+        {
+            _popupHasFrame = false;
+            _ui.RemoveImage(PopupImageId);
+        }
+        _ui.RequestFrame();
+    }
+
+    private void ShowPopup(bool shown)
+    {
+        if (!shown || _popup == null)
+            return;
+        _popupHasFrame = true;
+        _ui.RequestFrame();
+    }
+
     private sealed class FrameSink(WebPage page) : IWebViewFrameSink
     {
+        public void OnPopup(WebPopup? popup) => page.PlacePopup(popup);
+
+        public void OnPopupPixels(int widthPx, int heightPx, ReadOnlySpan<byte> rgbaTopDown) =>
+            page.ShowPopup(page._ui.SetImage(page.PopupImageId, widthPx, heightPx, rgbaTopDown));
+
+        public bool OnPopupSharedTexture(in SharedTexture texture)
+        {
+            var shown = page._ui.SetSharedTextureImage(page.PopupImageId, texture);
+            page.ShowPopup(shown);
+            return shown;
+        }
+
         public bool AcceptsSharedTextures(SharedTextureKind kind) => page._ui.SupportsSharedTextures(kind);
 
         public void OnPixels(int widthPx, int heightPx, ReadOnlySpan<byte> rgbaTopDown) =>
@@ -273,5 +368,11 @@ public static partial class UiWidgets
         if (frame != painter.Rect)
             painter.FillRect(painter.Rect, page.Background);
         painter.Image(frame, page.ImageId);
+        var popup = page.Popup;
+        if (popup != null)
+        {
+            var shown = popup.Value.Shown;
+            painter.Image(new UiRect(painter.Rect.X + shown.X, painter.Rect.Y + shown.Y, shown.Width, shown.Height), page.PopupImageId);
+        }
     }
 }

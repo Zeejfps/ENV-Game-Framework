@@ -43,6 +43,11 @@ public interface IWebView : IDisposable
     /// <summary>Raised (on the UI thread) when the page requests a different mouse cursor.</summary>
     event Action<WebCursor>? CursorChanged;
 
+    /// <summary>Raised (on the UI thread) when an element that takes text gains focus, or focus leaves it, in any frame of
+    /// the page, a cross-origin frame included (as a payment form's): for a host with no keyboard to bring one up. Raised
+    /// only when what it says changes.</summary>
+    event Action<WebEditableFocus>? EditableFocusChanged;
+
     // --- Off-screen surface (UI thread only) ----------------------------------
     /// <summary>Sizes the off-screen browser to <paramref name="widthPx"/> × <paramref name="heightPx"/>
     /// device pixels rendered at <paramref name="dpiScale"/>. No-op if unchanged.</summary>
@@ -105,6 +110,112 @@ public interface IWebViewFrameSink
 
     /// <summary>A frame as a GPU texture. Returns false when it could not be imported.</summary>
     bool OnSharedTexture(in SharedTexture texture);
+
+    /// <summary>Where the page's popup (a <c>&lt;select&gt;</c>'s list, a date picker) is drawn over its frame, in the view's
+    /// logical points from its top left, or null once it is hidden. Its frames arrive apart from the page's, through
+    /// <see cref="OnPopupPixels"/> or <see cref="OnPopupSharedTexture"/>; a sink that ignores them shows no popups.</summary>
+    void OnPopup(WebPopup? popup) { }
+
+    /// <summary>A frame of the popup as straight-alpha RGBA8 rows, top row first.</summary>
+    void OnPopupPixels(int widthPx, int heightPx, ReadOnlySpan<byte> rgbaTopDown) { }
+
+    /// <summary>A frame of the popup as a GPU texture. Returns false when it could not be imported.</summary>
+    bool OnPopupSharedTexture(in SharedTexture texture) => false;
+}
+
+/// <summary>A rectangle in a web view, in its logical points from its top left.</summary>
+public readonly record struct WebRect(float X, float Y, float Width, float Height)
+{
+    public bool Contains(float x, float y) => x >= X && y >= Y && x < X + Width && y < Y + Height;
+}
+
+/// <summary>A page's popup shown: where it is drawn (<see cref="Shown"/>, kept inside the view) and where the page placed it
+/// (<see cref="Placed"/>, which may run past the view's edge), so a press on what is drawn reaches the popup where the page
+/// has it.</summary>
+public readonly record struct WebPopup(WebRect Placed, WebRect Shown)
+{
+    /// <summary>A popup the page placed at <paramref name="placed"/> in a view <paramref name="viewWidth"/> by
+    /// <paramref name="viewHeight"/>, moved back inside it where it runs past the right or the bottom (as a list opening under a
+    /// field near the bottom), then past the left or the top; one larger than the view keeps its top left in the view.</summary>
+    public static WebPopup Inside(WebRect placed, float viewWidth, float viewHeight)
+    {
+        var x = placed.X;
+        var y = placed.Y;
+        if (x + placed.Width > viewWidth)
+            x = viewWidth - placed.Width;
+        if (y + placed.Height > viewHeight)
+            y = viewHeight - placed.Height;
+        x = MathF.Max(0f, x);
+        y = MathF.Max(0f, y);
+        return new WebPopup(placed, placed with { X = x, Y = y });
+    }
+
+    /// <summary>Where a point at <paramref name="x"/>, <paramref name="y"/> in the view reaches the page: on the popup as drawn,
+    /// the same point of the popup where the page placed it; elsewhere, itself.</summary>
+    public (float X, float Y) ToPage(float x, float y) =>
+        Shown.Contains(x, y) ? (x - Shown.X + Placed.X, y - Shown.Y + Placed.Y) : (x, y);
+}
+
+/// <summary>Whether an element that takes text has focus in a web view's page.</summary>
+public abstract record WebEditableFocus
+{
+    private WebEditableFocus() { }
+
+    /// <summary>No element that takes text has focus.</summary>
+    public sealed record None : WebEditableFocus;
+
+    /// <summary>One has, in some frame of the page. <paramref name="Bounds"/> is where it is in the view, known only for one in
+    /// the top frame (a frame's own coordinates say nothing of where the frame is); <paramref name="MultiLine"/> whether it
+    /// takes several lines (a <c>&lt;textarea&gt;</c>).</summary>
+    public sealed record Field(WebRect? Bounds, bool MultiLine) : WebEditableFocus;
+}
+
+/// <summary>
+/// Which element taking text has focus, from what each frame of a page reports as focus moves within it. Frames of other
+/// origins report from processes of their own, so reports can cross: a frame that gained a field says so, the field it
+/// replaced being no longer focused; a frame saying it lost one is taken only while it was the frame holding it, so a late
+/// word from the frame focus left never clears the field focus went to. Pure.
+/// </summary>
+public sealed class EditableFocusTracker
+{
+    private string? _frame;
+
+    public WebEditableFocus Current { get; private set; } = new WebEditableFocus.None();
+
+    /// <summary>Takes a frame's report; true when <see cref="Current"/> changed.</summary>
+    public bool Report(string frame, WebEditableFocus focus)
+    {
+        WebEditableFocus next;
+        switch (focus)
+        {
+            case WebEditableFocus.Field:
+                _frame = frame;
+                next = focus;
+                break;
+            case WebEditableFocus.None:
+                if (_frame != frame)
+                    return false;
+                _frame = null;
+                next = focus;
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(focus), focus, null);
+        }
+        if (next == Current)
+            return false;
+        Current = next;
+        return true;
+    }
+
+    /// <summary>The page was replaced: nothing in it has focus. True when <see cref="Current"/> changed.</summary>
+    public bool Reset()
+    {
+        _frame = null;
+        if (Current is WebEditableFocus.None)
+            return false;
+        Current = new WebEditableFocus.None();
+        return true;
+    }
 }
 
 /// <summary>Modifier / mouse-button state carried by a forwarded web-view input event. An
