@@ -53,6 +53,21 @@ public abstract partial class Ui
         Record(new GamepadHint(button, label), explicitly: true);
     }
 
+    /// <summary>Says, for this frame, that <paramref name="button"/> does nothing here, taking back any hint recorded for
+    /// it so far, a built-in widget's usual one included, which none later replaces: for an element that takes a button
+    /// it does nothing with yet, such as a focused card that opens nothing. A later
+    /// <see cref="Hint(GamepadButton, string)"/> for it still shows. Dropped outside the topmost layer.</summary>
+    public void NoHint(GamepadButton button)
+    {
+        if (_block != InputBlock.None) return;
+        for (var i = _hintsRecorded.Count - 1; i >= 0; i--)
+        {
+            if (_hintsRecorded[i].Button == button)
+                _hintsRecorded.RemoveAt(i);
+        }
+        _hintsExplicit = _hintsExplicit.With(button);
+    }
+
     /// <summary>Says, for this frame, that the button of <paramref name="hint"/> does what it usually does, worded by
     /// <see cref="UsualHintLabels"/>: what a built-in widget records where it takes the button. Nothing while there
     /// are no labels, outside the topmost layer, or where <see cref="Hint(GamepadButton, string)"/> said otherwise.</summary>
@@ -81,6 +96,7 @@ public abstract partial class Ui
         }
         if (index < 0)
         {
+            if (!explicitly && _hintsExplicit.Contains(hint.Button)) return;
             _hintsRecorded.Add(hint);
         }
         else

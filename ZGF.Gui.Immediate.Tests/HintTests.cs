@@ -139,4 +139,30 @@ public sealed class HintTests
 
         Assert.Equal([new GamepadHint(GamepadButton.B, "Back")], Shown());
     }
+
+    [Fact]
+    public void No_hint_takes_back_a_buttons_hint_usual_ones_included_until_one_is_said_outright()
+    {
+        var id = 0;
+        var again = false;
+        _body = ui =>
+        {
+            ui.UsualHintLabels = Labels;
+            id = ui.GetId("card");
+            ui.Pressable(id, enabled: true, out _, out _);
+            ui.NoHint(GamepadButton.A);
+            ui.Hint(UsualHint.Activate);
+            ui.Hint(GamepadButton.X, "Star");
+            if (again)
+                ui.Hint(GamepadButton.A, "Open");
+        };
+        _frames.Frame();
+        _frames.Frame(ui => ui.Focus(id, takesText: false));
+        _frames.Frame();
+        Assert.Equal([new GamepadHint(GamepadButton.X, "Star")], Shown());
+
+        again = true;
+        _frames.Frame();
+        Assert.Equal([new GamepadHint(GamepadButton.A, "Open"), new GamepadHint(GamepadButton.X, "Star")], Shown());
+    }
 }
