@@ -38,4 +38,22 @@ public sealed class DialogCloseButtonThemeTests
         frames.Frame(2);
         Assert.True(CloseDrawn(frames));
     }
+
+    [Fact]
+    public void A_theme_ringing_focus_outside_keeps_the_rings_reach_inside_the_body()
+    {
+        var theme = UiTheme.Dark with { FocusRingGap = 3f, FocusRingWidth = 4f };
+        var frames = new UiFrames(new DefaultUiState { Theme = theme }, width: 800f, height: 600f, body: ui =>
+        {
+            using var dialog = ui.Dialog("dialog", "Settings", ref _open);
+            if (dialog.IsOpen)
+                ui.Button("OK");
+        });
+        frames.Frame(3);
+
+        var body = frames.Frame(ui => ui.TryGetRect(HashCode.Combine(ui.GetId("dialog"), "body"), out var rect) ? rect : default);
+        var ok = frames.RectOf("OK");
+        Assert.Equal(body.X + 7f, ok.X, 0.5f);
+        Assert.Equal(body.Y + 7f, ok.Y, 0.5f);
+    }
 }

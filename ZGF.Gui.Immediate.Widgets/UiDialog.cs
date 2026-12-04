@@ -85,7 +85,7 @@ public static partial class UiWidgets
         if (dismissed)
             Dismiss(ui, ref open);
 
-        ui.Scroll(HashCode.Combine(dialogId, "body"), new Box { Height = Sizing.Grow(), Gap = theme.Gap });
+        ui.Scroll(HashCode.Combine(dialogId, "body"), new Box { Height = Sizing.Grow(), Gap = theme.Gap, Padding = BodyPadding(theme) });
         return dialog;
     }
 
@@ -155,7 +155,7 @@ public static partial class UiWidgets
         });
         Card(ui, dialogId, box, left);
         DialogHeader(ui, dialogId, title, closeButton);
-        ui.Scroll(HashCode.Combine(dialogId, "body"), new Box { Height = Sizing.Grow(), Gap = theme.Gap });
+        ui.Scroll(HashCode.Combine(dialogId, "body"), new Box { Height = Sizing.Grow(), Gap = theme.Gap, Padding = BodyPadding(theme) });
         return dialog;
     }
 
@@ -207,7 +207,7 @@ public static partial class UiWidgets
         if (dismissed)
             Dismiss(ui, ref open);
 
-        ui.Scroll(HashCode.Combine(dialogId, "body"), new Box { Height = Sizing.Grow(), Gap = theme.Gap });
+        ui.Scroll(HashCode.Combine(dialogId, "body"), new Box { Height = Sizing.Grow(), Gap = theme.Gap, Padding = BodyPadding(theme) });
         return dialog;
     }
 
@@ -298,6 +298,11 @@ public static partial class UiWidgets
         ui.Leaf(new Box { Width = Sizing.Grow(), Height = theme.SeparatorWidth, Background = theme.Separator });
         return clicked;
     }
+
+    /// <summary>The room a dialog's body keeps inside its scroll: none, or where the theme rings focus outside a widget, the
+    /// ring's reach, so the ring of a button at the body's edge, as its actions are, shows whole rather than cut by the scroll.</summary>
+    private static Spacing BodyPadding(UiTheme theme) =>
+        theme.FocusRingGap > 0f ? new Spacing(theme.FocusRingGap + theme.FocusRingWidth) : default;
 
     private static void Dismiss(Ui ui, ref bool open)
     {
