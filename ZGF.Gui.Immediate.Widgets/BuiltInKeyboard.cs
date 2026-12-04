@@ -25,8 +25,9 @@ public sealed record KeyboardWords(
 
 /// <summary>How large a <see cref="BuiltInKeyboard"/> is drawn, in points: each key <see cref="KeyHeight"/> tall with
 /// its label at <see cref="FontSize"/>, <see cref="Gap"/> between keys, <see cref="Padding"/> round them, and at most
-/// <see cref="MaxWidth"/> wide, centered along the window's bottom.</summary>
-public sealed record KeyboardLook(float KeyHeight, float FontSize, float Gap, float Padding, float MaxWidth);
+/// <see cref="MaxWidth"/> wide, centered along the window's bottom, <see cref="BottomInset"/> above it, leaving that room
+/// in sight, as for a footer of the pad's prompts.</summary>
+public sealed record KeyboardLook(float KeyHeight, float FontSize, float Gap, float Padding, float MaxWidth, float BottomInset = 0f);
 
 /// <summary>
 /// An on-screen keyboard the app draws, for typing with a gamepad alone: an <see cref="ITextEntry"/> that edits in place,
@@ -98,11 +99,16 @@ public sealed class BuiltInKeyboard(KeyboardWords words, KeyboardLook look) : IT
         var unit = (width - look.Padding * 2f - look.Gap * (KeyboardLayout.RowUnits - 1)) / KeyboardLayout.RowUnits;
         var panelHeight = rows.Count * look.KeyHeight + (rows.Count - 1) * look.Gap + look.Padding * 2f;
         var field = request.FieldRect;
-        var covered = field.Height > 0f && field.Bottom > ui.Height - panelHeight;
+        var covered = field.Height > 0f && field.Bottom > ui.Height - look.BottomInset - panelHeight;
 
         using (ui.UniqueId(KeyboardId))
         {
-            using (ui.Modal(KeyboardId, new Box { AlignX = Align.Center, AlignY = Align.End }))
+            using (ui.Modal(KeyboardId, new Box
+            {
+                AlignX = Align.Center,
+                AlignY = Align.End,
+                Padding = new Spacing(0f, 0f, 0f, look.BottomInset),
+            }))
             {
                 // The modal's own element is what a press outside the keys lands on.
                 if (ui.Interact(KeyboardId).Clicked)

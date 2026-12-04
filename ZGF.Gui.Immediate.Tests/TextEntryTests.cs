@@ -367,6 +367,15 @@ public sealed class TextEntryTests
     }
 
     [Fact]
+    public void It_leaves_its_bottom_inset_in_sight()
+    {
+        _keyboard.Look = _keyboard.Look with { BottomInset = 100f };
+        Open();
+
+        Assert.True(_frames.TextRect("Space").Bottom < 700f);
+    }
+
+    [Fact]
     public void An_entry_that_replaces_the_text_submits_what_it_hands_back_or_leaves_the_field_on_a_cancel()
     {
         var replacing = new Replacing();
