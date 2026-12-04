@@ -39,4 +39,18 @@ public sealed class FocusScrollMarginTests
         var view = frames.RectOf("list");
         Assert.Equal(view.Bottom - margin, row.Bottom, 1f);
     }
+
+    [Fact]
+    public void Focus_put_onto_a_stop_out_of_sight_shows_it_and_scrolls_it_into_view()
+    {
+        var frames = Frames(20f);
+        frames.Frame();
+        frames.Frame(ui => ui.FocusOnto(ui.GetId("row-15")));
+        frames.Frame(30);
+
+        Assert.True(frames.Frame(ui => ui.HasFocus(ui.GetId("row-15")) && ui.FocusVisible));
+        var row = frames.RectOf("row-15");
+        var view = frames.RectOf("list");
+        Assert.Equal(view.Bottom - 20f, row.Bottom, 1f);
+    }
 }

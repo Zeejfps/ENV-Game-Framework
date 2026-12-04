@@ -75,6 +75,9 @@ public abstract partial class Ui
         /// <summary>Into <see cref="FocusGroup(int)"/> <see cref="Group"/>: to the stop it remembers, when
         /// <see cref="Remembered"/> and that stop can be reached, else to the first of its stops that shows.</summary>
         public sealed record Into(int Group, bool Remembered) : FocusMove;
+
+        /// <summary>Onto the stop <see cref="Stop"/>, scrolled into view.</summary>
+        public sealed record Onto(int Stop) : FocusMove;
     }
 
     private readonly Stack<int> _focusGroups = new();
@@ -133,6 +136,17 @@ public abstract partial class Ui
     /// <inheritdoc cref="FocusInto(int, bool)"/>
     public void FocusInto(string groupId, bool remembered = true) => FocusInto(GetId(groupId), remembered);
 
+    /// <summary>Moves focus onto the stop with <paramref name="id"/>, showing it, at the time <see cref="MoveFocus(FocusDirection)"/>
+    /// would move it, and scrolls every scroll around it to show it whole, as a move by direction does, which
+    /// <see cref="Focus"/> does not: for a stop that may be out of sight, as the option chosen in a row of them on a page
+    /// opened scrolled. A stop not recorded by then leaves focus where it is.</summary>
+    public void FocusOnto(int id)
+    {
+        _deferredMove = new FocusMove.Onto(id);
+        _deferredMoveFrame = _frame;
+        RequestUpdate();
+    }
+
     /// <summary>Where the stop holding focus was laid out, as <see cref="TryGetRect"/> tells it; false while nothing holds
     /// focus or it has not been laid out, as on the frame it is first recorded.</summary>
     public bool TryGetFocusRect(out UiRect rect)
@@ -157,6 +171,11 @@ public abstract partial class Ui
                 break;
             case FocusMove.Into into:
                 FocusIntoGroup(into.Group, into.Remembered);
+                break;
+            case FocusMove.Onto onto:
+                var at = IndexOfStop(onto.Stop);
+                if (at >= 0)
+                    FocusStop(at);
                 break;
             default:
                 throw new InvalidOperationException($"Unknown focus move {move}.");
