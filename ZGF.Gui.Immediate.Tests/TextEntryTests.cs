@@ -85,6 +85,16 @@ public sealed class TextEntryTests
     }
 
     [Fact]
+    public void Focus_taken_off_the_keys_by_what_is_under_them_comes_back_to_a_key_while_the_pad_is_in_use()
+    {
+        Open();
+        _frames.Frame(ui => ui.Focus(ui.GetId("other"), takesText: false));
+        _frames.Frame(2);
+
+        Assert.True(KeyHasFocus(1, 0));
+    }
+
+    [Fact]
     public void A_click_or_touch_on_the_field_opens_the_keyboard_and_a_hardware_keyboard_still_types_into_it()
     {
         _frames.ClickOn("field").Frame();

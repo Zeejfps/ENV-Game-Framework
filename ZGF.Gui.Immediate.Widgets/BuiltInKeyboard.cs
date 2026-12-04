@@ -61,6 +61,9 @@ public sealed class BuiltInKeyboard(KeyboardWords words, KeyboardLook look) : IT
     private ShiftState _shift;
     private bool _focusFirstKey;
 
+    /// <summary>Whether a key had focus in the frame being recorded.</summary>
+    private bool _keyFocused;
+
     /// <summary>The words the keyboard shows; set it again when the app's language changes.</summary>
     public KeyboardWords Words { get; set; } = words;
 
@@ -138,7 +141,8 @@ public sealed class BuiltInKeyboard(KeyboardWords words, KeyboardLook look) : IT
                         Radius = theme.PopupRadius,
                     }))
                     {
-                        for (var row = 0; row < rows.Count; row++)
+                        _keyFocused = false;
+                    for (var row = 0; row < rows.Count; row++)
                         {
                             using (ui.Row(new Box { Width = Sizing.Grow(), Height = Sizing.Fixed(look.KeyHeight), Gap = look.Gap }))
                             {
@@ -155,6 +159,10 @@ public sealed class BuiltInKeyboard(KeyboardWords words, KeyboardLook look) : IT
                 }
             }
         }
+        // Focus taken off the keys by what is under them, as a menu closing as the keyboard opens hands focus back to the
+        // page it was over, comes back to the first key while the pad is in use, as nothing but a key can be pressed by it.
+        if (!_focusFirstKey && !_keyFocused && !close && ui.Input.LastDevice == InputDevice.Gamepad)
+            ui.Focus(KeyId(ui, FirstKeyRow, 0), takesText: false);
         _focusFirstKey = false;
         if (close)
             return new TextEntryStep.Dismissed(edits);
@@ -355,6 +363,7 @@ public sealed class BuiltInKeyboard(KeyboardWords words, KeyboardLook look) : IT
         var press = ui.Pressable(id, enabled: true, out var activated, out var ring);
         if (_focusFirstKey && row == FirstKeyRow && column == 0)
             ui.Focus(id, takesText: false);
+        _keyFocused |= ui.HasFocus(id);
         var lit = cap.Action switch
         {
             KeyAction.Shift => _shift != ShiftState.Off,
