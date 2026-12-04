@@ -257,6 +257,12 @@ public sealed partial record UiTheme
     public float TabFadeWidth { get; init; } = 32f;
 
     public float DialogWidth { get; init; } = 480f;
+
+    /// <summary>Whether a <c>Dialog</c> drawn over the window that asks for one draws its close button. Off, as for a gamepad
+    /// at a distance, where a small cross is hard to see and B already closes it, it draws none; Escape and B still close it.
+    /// A dialog in a window of its own keeps its close button, its only one.</summary>
+    public bool DialogCloseButton { get; init; } = true;
+
     public float DialogPadding { get; init; } = 24f;
     public float DialogGap { get; init; } = 16f;
 

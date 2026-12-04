@@ -61,6 +61,7 @@ public static partial class UiWidgets
     {
         var theme = ui.Theme;
         var dialogId = ui.GetId(id);
+        closeButton &= theme.DialogCloseButton;
         if (!open)
             return Going(ui, dialogId, title, box, closeButton);
         var arrived = Arrival(ui, dialogId);
