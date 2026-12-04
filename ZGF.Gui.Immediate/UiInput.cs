@@ -146,6 +146,17 @@ public sealed class UiInput
     /// <summary>Whether a gamepad is connected, given away or not: not input, so it is never withheld.</summary>
     public bool GamepadConnected => _gamepadState.IsConnected;
 
+    /// <summary>The pads connected that count, by slot: every one, but Valve's own hardware while Steam's virtual pad,
+    /// which presents it, is connected too (<see cref="GamepadReadings.Counts"/>). Carried across frames; given away or
+    /// not, as it is not input.</summary>
+    public IReadOnlyList<ConnectedGamepad> Gamepads { get; private set; } = Array.Empty<ConnectedGamepad>();
+
+    /// <summary>The pad among <see cref="Gamepads"/> used last: the last to press a button, pull a trigger or lean a
+    /// stick past its dead zone, else the first connected; null while none is. Carried across frames, as
+    /// <see cref="LastDevice"/> is, and followed while the pad is given away, for prompts that look like the pad in
+    /// hand.</summary>
+    public ConnectedGamepad? ActiveGamepad { get; private set; }
+
     /// <summary>The pads as last read, raw, the buttons held as the UI sees them (the d-pad with the left stick's
     /// directions, the triggers past halfway) and the right stick without its dead zone, withheld or not: what
     /// <see cref="Ui.YieldGamepad"/> hands to what the pad is given to.</summary>
@@ -386,6 +397,20 @@ public sealed class UiInput
         HasEvents = true;
     }
 
+    /// <summary>The pads that count are now <paramref name="pads"/>, <paramref name="active"/> the one used last; a frame
+    /// is due when either changed.</summary>
+    internal void ReadGamepads(IReadOnlyList<ConnectedGamepad> pads, ConnectedGamepad? active)
+    {
+        if (active != ActiveGamepad)
+        {
+            ActiveGamepad = active;
+            HasEvents = true;
+        }
+        if (Gamepads.SequenceEqual(pads)) return;
+        Gamepads = pads.ToArray();
+        HasEvents = true;
+    }
+
     /// <summary>The pads now read <paramref name="state"/>, raw.</summary>
     internal void ReadGamepad(GamepadState state) => _gamepadState = state;
 
@@ -525,6 +550,8 @@ public sealed class UiInput
         IsMinimized = source.IsMinimized;
         PopupsDismissed = source.PopupsDismissed;
         LastDevice = source.LastDevice;
+        Gamepads = source.Gamepads;
+        ActiveGamepad = source.ActiveGamepad;
         HasEvents = source.HasEvents;
     }
 
@@ -559,6 +586,8 @@ public sealed class UiInput
         _gamepadState = previous._gamepadState;
         GamepadWithheld = false;
         LastDevice = previous.LastDevice;
+        Gamepads = previous.Gamepads;
+        ActiveGamepad = previous.ActiveGamepad;
         Pointer = previous.Pointer;
         PointerMotion = default;
         PointerLocked = previous.PointerLocked;

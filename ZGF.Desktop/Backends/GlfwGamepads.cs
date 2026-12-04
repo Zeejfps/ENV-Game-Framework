@@ -2,23 +2,40 @@ using GLFW;
 
 namespace ZGF.Desktop.Backends;
 
-/// <summary>Reads every joystick GLFW knows as a gamepad, through its SDL mapping, merged into one
-/// <see cref="GamepadState"/>. Call it on the main thread, as GLFW asks of its joystick functions. A slot with
-/// nothing connected costs a flag check; GLFW sets up joystick support on the first call.</summary>
-internal static class GlfwGamepads
+/// <summary>Reads every joystick GLFW knows as a gamepad, through its SDL mapping, each with its identity: its mapping's
+/// name and its GUID, read once while it stays connected. Call it on the main thread, as GLFW asks of its joystick
+/// functions. A slot with nothing connected costs a flag check; GLFW sets up joystick support on the first call. Every
+/// call is blittable or reads a returned pointer as UTF-8 (<see cref="Glfw.GetGamepadName"/>,
+/// <see cref="Glfw.GetJoystickGuid"/>), so nothing is marshalled by reflection under Native AOT.</summary>
+internal sealed class GlfwGamepads
 {
     /// <summary>GLFW_JOYSTICK_LAST + 1.</summary>
     private const int Slots = 16;
 
-    public static GamepadState Read()
+    private readonly GamepadIdentity?[] _identities = new GamepadIdentity?[Slots];
+    private readonly List<GamepadReading> _readings = new();
+
+    /// <summary>The pads connected now, by slot; the list is reused, valid until the next call.</summary>
+    public IReadOnlyList<GamepadReading> Read()
     {
-        var merged = GamepadState.Disconnected;
+        _readings.Clear();
         for (var slot = 0; slot < Slots; slot++)
         {
-            if (!Glfw.GetGamepadState(slot, out var pad)) continue;
-            merged = merged.MergedWith(FromGlfw(pad));
+            if (!Glfw.GetGamepadState(slot, out var pad))
+            {
+                _identities[slot] = null;
+                continue;
+            }
+            var identity = _identities[slot] ??= IdentityOf(slot);
+            _readings.Add(new GamepadReading(new ConnectedGamepad(slot, identity), FromGlfw(pad)));
         }
-        return merged;
+        return _readings;
+    }
+
+    private static GamepadIdentity IdentityOf(int slot)
+    {
+        var joystick = (Joystick)slot;
+        return new GamepadIdentity(Glfw.GetGamepadName(joystick) ?? "", Glfw.GetJoystickGuid(joystick) ?? "");
     }
 
     /// <summary>A pad as GLFW reads it: its triggers from -1 at rest to 1, made 0 to 1. Guide is left out.</summary>

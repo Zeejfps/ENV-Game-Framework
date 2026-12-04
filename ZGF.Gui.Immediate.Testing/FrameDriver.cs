@@ -35,7 +35,7 @@ internal sealed class FrameDriver<TState> where TState : class, IUiState
     private readonly UiSynchronizationContext _context;
     private readonly FrameReadiness _readiness;
     private readonly GamepadPoller _gamepad = new();
-    private GamepadState _gamepadState;
+    private readonly ScriptedGamepads _pads = new();
     private UiInput _frame = new();
     private UiInput _pending = new();
 
@@ -178,19 +178,44 @@ internal sealed class FrameDriver<TState> where TState : class, IUiState
         _pending.DismissPopups();
     }
 
-    /// <summary>The scripted pad changes as <paramref name="change"/> says, read at once into the next frame's input.</summary>
+    /// <summary>The scripted pad changes as <paramref name="change"/> says, read at once into the next frame's input: the
+    /// first connected, or one with no identity at slot 0.</summary>
     public void ChangeGamepad(Func<GamepadState, GamepadState> change)
     {
-        _gamepadState = change(_gamepadState);
+        _pads.Change(change);
         ReadGamepad(RealTime);
     }
 
-    /// <summary>Reads the scripted pad at <paramref name="now"/>, as the host reads a real one, only while the app is
+    /// <summary>The scripted pad at <paramref name="slot"/> changes as <paramref name="change"/> says.</summary>
+    public void ChangeGamepad(int slot, Func<GamepadState, GamepadState> change)
+    {
+        _pads.Change(slot, change);
+        ReadGamepad(RealTime);
+    }
+
+    /// <summary>A pad of <paramref name="identity"/> is plugged in at <paramref name="slot"/>, at rest.</summary>
+    public void ConnectGamepad(int slot, GamepadIdentity identity)
+    {
+        _pads.Connect(slot, identity);
+        ReadGamepad(RealTime);
+    }
+
+    /// <summary>The pad at <paramref name="slot"/> is unplugged; every pad, with no slot.</summary>
+    public void DisconnectGamepad(int? slot = null)
+    {
+        if (slot == null)
+            _pads.DisconnectAll();
+        else
+            _pads.Disconnect(slot.Value);
+        ReadGamepad(RealTime);
+    }
+
+    /// <summary>Reads the scripted pads at <paramref name="now"/>, as the host reads real ones, only while the app is
     /// in front.</summary>
     private void ReadGamepad(double now)
     {
         if (_pending.IsForeground)
-            _gamepad.Read(_gamepadState, now, _pending);
+            _gamepad.Read(_pads.Readings, now, _pending);
     }
 
     public void Key(KeyboardKey key, KeyModifiers modifiers) => _pending.Key(key, InputAction.Press, modifiers);

@@ -368,10 +368,50 @@ public sealed class UiFrames<TState> where TState : class, IUiState
         return this;
     }
 
-    /// <summary>The gamepad is unplugged: whatever it held comes up.</summary>
+    /// <summary>Every gamepad is unplugged: whatever they held comes up.</summary>
     public UiFrames<TState> DisconnectGamepad()
     {
-        _driver.ChangeGamepad(static _ => GamepadState.Disconnected);
+        _driver.DisconnectGamepad();
+        return this;
+    }
+
+    /// <summary>A pad of <paramref name="identity"/> is plugged in at <paramref name="slot"/>, at rest, replacing what
+    /// was there: the pads above act on the first connected, these on one slot.</summary>
+    public UiFrames<TState> ConnectGamepad(int slot, GamepadIdentity identity)
+    {
+        _driver.ConnectGamepad(slot, identity);
+        return this;
+    }
+
+    /// <summary>The pad at <paramref name="slot"/> is unplugged.</summary>
+    public UiFrames<TState> DisconnectGamepad(int slot)
+    {
+        _driver.DisconnectGamepad(slot);
+        return this;
+    }
+
+    /// <summary>Gamepad <paramref name="button"/> of the pad at <paramref name="slot"/> goes down, until
+    /// <see cref="ReleaseGamepad(int, GamepadButton)"/>.</summary>
+    public UiFrames<TState> PressGamepad(int slot, GamepadButton button)
+    {
+        _driver.ChangeGamepad(slot, state => state.WithButton(button, true));
+        return this;
+    }
+
+    public UiFrames<TState> ReleaseGamepad(int slot, GamepadButton button)
+    {
+        _driver.ChangeGamepad(slot, state => state.WithButton(button, false));
+        return this;
+    }
+
+    /// <summary>Gamepad <paramref name="button"/> of the pad at <paramref name="slot"/> goes down and comes up before the
+    /// next frame.</summary>
+    public UiFrames<TState> TapGamepad(int slot, GamepadButton button) => PressGamepad(slot, button).ReleaseGamepad(slot, button);
+
+    /// <summary>The stick of the pad at <paramref name="slot"/> leans to <paramref name="x"/>, <paramref name="y"/>.</summary>
+    public UiFrames<TState> MoveGamepadStick(int slot, GamepadStick stick, float x, float y)
+    {
+        _driver.ChangeGamepad(slot, state => state.WithStick(stick, x, y));
         return this;
     }
 

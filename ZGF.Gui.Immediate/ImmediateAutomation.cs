@@ -59,7 +59,7 @@ public sealed class ImmediateAutomation
     private readonly object _closeGate = new();
     private readonly List<AutomationEffect> _effects = new();
     private readonly GamepadPoller _gamepad = new();
-    private GamepadState _gamepadState;
+    private readonly ScriptedGamepads _pads = new();
     private bool _closed;
 
     internal ImmediateAutomation(AutomationOptions options, IAutomatedHost host, int uiThread, Action wakeLoop)
@@ -150,11 +150,32 @@ public sealed class ImmediateAutomation
         FeedGamepad(state => state.WithStick(stick, x, y), cancel);
 
     /// <summary>The gamepad is unplugged: whatever it held comes up.</summary>
-    public void DisconnectGamepad(CancellationToken cancel = default) => FeedGamepad(static _ => GamepadState.Disconnected, cancel);
+    public void DisconnectGamepad(CancellationToken cancel = default) => Feed(input =>
+    {
+        _pads.DisconnectAll();
+        ReadGamepad(input);
+    }, cancel);
+
+    /// <summary>A pad named <paramref name="name"/> with the SDL-style <paramref name="guid"/> is plugged in at
+    /// <paramref name="slot"/>, at rest, from the next frame: what the app reads of the pad in hand
+    /// (<see cref="UiInput.Gamepads"/>, <see cref="UiInput.ActiveGamepad"/>).</summary>
+    public void ConnectGamepad(int slot, string name, string guid, CancellationToken cancel = default) => Feed(input =>
+    {
+        _pads.Connect(slot, new GamepadIdentity(name, guid));
+        ReadGamepad(input);
+    }, cancel);
+
+    /// <summary>Gamepad <paramref name="button"/> of the pad at <paramref name="slot"/> goes down or comes up, from the
+    /// next frame, plugging in a pad with no identity there if none is.</summary>
+    public void GamepadButtonAt(int slot, GamepadButton button, bool down, CancellationToken cancel = default) => Feed(input =>
+    {
+        _pads.Change(slot, state => state.WithButton(button, down));
+        ReadGamepad(input);
+    }, cancel);
 
     private void FeedGamepad(Func<GamepadState, GamepadState> change, CancellationToken cancel) => Feed(input =>
     {
-        _gamepadState = change(_gamepadState);
+        _pads.Change(change);
         ReadGamepad(input);
     }, cancel);
 
@@ -163,7 +184,7 @@ public sealed class ImmediateAutomation
     private void ReadGamepad(UiInput input)
     {
         if (input.IsForeground)
-            _gamepad.Read(_gamepadState, Now, input);
+            _gamepad.Read(_pads.Readings, Now, input);
     }
 
     /// <summary>Commits <paramref name="text"/> as typed characters.</summary>

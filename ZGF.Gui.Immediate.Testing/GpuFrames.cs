@@ -243,7 +243,7 @@ public sealed class GpuFrames<TState> : IDisposable where TState : class, IUiSta
     public GpuFrames<TState> PullGamepadTriggers(float left, float right) => Do(() => _driver.ChangeGamepad(state => state.WithTriggers(left, right)));
 
     /// <summary>The gamepad is unplugged: whatever it held comes up.</summary>
-    public GpuFrames<TState> DisconnectGamepad() => Do(() => _driver.ChangeGamepad(static _ => GamepadState.Disconnected));
+    public GpuFrames<TState> DisconnectGamepad() => Do(() => _driver.DisconnectGamepad());
 
     /// <summary>Presses <paramref name="shortcut"/>'s chords in turn, with the modifiers they take on the platform
     /// the tests run on.</summary>

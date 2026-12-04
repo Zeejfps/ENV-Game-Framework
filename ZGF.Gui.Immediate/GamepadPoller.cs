@@ -46,10 +46,78 @@ internal sealed class GamepadPoller
     /// hysteresis.</summary>
     private GamepadButtons _fromAxes;
 
+    /// <summary>The pads connected, by slot, and what each last engaged: what it held, the triggers pulled and the
+    /// sticks out of their dead zones, so a pad that starts engaging something new becomes the active one.</summary>
+    private readonly Dictionary<int, Engagement> _engaged = new();
+
+    private readonly List<ConnectedGamepad> _counted = new();
+    private readonly HashSet<int> _seen = new();
+    private ConnectedGamepad? _active;
+
+    /// <summary>Reads <paramref name="pads"/>, every pad connected, at <paramref name="now"/>: those that count
+    /// (<see cref="GamepadReadings.Counts"/>) merged into one, as <see cref="Read(GamepadState, double, UiInput)"/>
+    /// reads it, and which of them is active, the last to press a button, pull a trigger or lean a stick past its dead
+    /// zone, written into <paramref name="input"/> with the pads that count. When the active pad goes, the first left
+    /// that counts is; with none used yet, the first connected. True also when the active pad changed.</summary>
+    public bool Read(IReadOnlyList<GamepadReading> pads, double now, UiInput input)
+    {
+        _counted.Clear();
+        _seen.Clear();
+        var merged = GamepadState.Disconnected;
+        ConnectedGamepad? engaged = null;
+        foreach (var reading in pads)
+        {
+            if (!GamepadReadings.Counts(reading.Pad, pads)) continue;
+            _counted.Add(reading.Pad);
+            merged = merged.MergedWith(reading.State);
+            var slot = reading.Pad.Slot;
+            _seen.Add(slot);
+            var engagement = EngagementOf(reading.State);
+            var before = _engaged.TryGetValue(slot, out var was) ? was : default;
+            if (engaged == null && engagement.Adds(before))
+                engaged = reading.Pad;
+            _engaged[slot] = engagement;
+        }
+        if (_engaged.Count != _seen.Count)
+        {
+            foreach (var slot in _engaged.Keys.ToArray())
+            {
+                if (!_seen.Contains(slot))
+                    _engaged.Remove(slot);
+            }
+        }
+        var previous = _active;
+        if (engaged != null)
+            _active = engaged;
+        else if (_active == null || !_counted.Contains(_active.Value))
+            _active = _counted.Count > 0 ? _counted[0] : null;
+        input.ReadGamepads(_counted, _active);
+        var stroked = Read(merged, now, input);
+        return stroked || previous != _active;
+    }
+
+    /// <summary>What a pad engages: the buttons held, the triggers pulled past where they press, and each stick out of
+    /// its dead zone.</summary>
+    private readonly record struct Engagement(GamepadButtons Held, bool LeftStick, bool RightStick)
+    {
+        /// <summary>Whether this engages anything <paramref name="before"/> did not.</summary>
+        public bool Adds(Engagement before) => !Held.Except(before.Held).IsEmpty || (LeftStick && !before.LeftStick) ||
+            (RightStick && !before.RightStick);
+    }
+
+    private static Engagement EngagementOf(GamepadState state)
+    {
+        var held = state.Held;
+        if (state.LeftTrigger > TriggerPress) held = held.With(GamepadButton.LeftTrigger);
+        if (state.RightTrigger > TriggerPress) held = held.With(GamepadButton.RightTrigger);
+        return new Engagement(held, Outside(state.LeftX, state.LeftY) != default, Outside(state.RightX, state.RightY) != default);
+    }
+
     /// <summary>Reads <paramref name="state"/> at <paramref name="now"/>, writing what changed since the last read into
     /// <paramref name="input"/>: presses, releases, the repeats now due (at most one each per read), and where the right
     /// stick points. True when the next frame has something of the pad's to act on: a stroke, or the right stick
-    /// leaning, which scrolls every frame it does.</summary>
+    /// leaning, which scrolls every frame it does. Pads read this way, already merged, have no identity: the active pad
+    /// is untouched.</summary>
     public bool Read(GamepadState state, double now, UiInput input)
     {
         var stroked = false;

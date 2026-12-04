@@ -791,13 +791,14 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
     {
         if (!_render.App.IsForeground)
             return;
-        var state = _render.App.ReadGamepads();
+        var pads = _render.App.ReadGamepads();
+        var state = GamepadReadings.Merged(pads);
         // A pad given away (Ui.YieldGamepad) is read by what it was given to every frame it changes at all, the sticks'
         // smallest moves included; and a pad plugged in or out is a change the app may show.
         var changed = state != _lastGamepad;
         var connection = state.IsConnected != _lastGamepad.IsConnected;
         _lastGamepad = state;
-        if (_gamepad.Read(state, tick.Now.SecondsSince(_startTime), _pending) || connection || (changed && _ui.GamepadGivenAway))
+        if (_gamepad.Read(pads, tick.Now.SecondsSince(_startTime), _pending) || connection || (changed && _ui.GamepadGivenAway))
             RequestRedraw();
         if (state.IsConnected)
             tick.WakeAt(tick.Now.After(GamepadPollInterval));
