@@ -91,6 +91,13 @@ public class TextWrapperTests
     }
 
     [Fact]
+    public void WordJoinerKeepsASeparatedNameWhole()
+    {
+        // Without the joiner "RUN." would end the line, as "ab." does above; with it the name moves whole.
+        Assert.Equal(new[] { "on", "RUN.⁠world" }, Wrap("on RUN.⁠world", 88f));
+    }
+
+    [Fact]
     public void CjkBreaksBetweenIdeographs()
     {
         Assert.Equal(new[] { "世界", "平和" }, Wrap("世界平和", 16f));

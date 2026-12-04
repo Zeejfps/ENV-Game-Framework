@@ -346,10 +346,15 @@ public static class TextWrapper
         (cp >= 0xFF00 && cp <= 0xFFEF) ||   // Halfwidth and Fullwidth Forms
         (cp >= 0x20000 && cp <= 0x2FA1F);   // CJK Unified Ideographs Ext B-F + Compatibility Supplement
 
+    /// <summary>U+2060 WORD JOINER: invisible, and no line breaks on either side of it, as between the parts of a name
+    /// that holds a separator, as "RUN.⁠world".</summary>
+    private const int WordJoiner = 0x2060;
+
     /// <summary>Characters that must not begin a wrapped line (closing punctuation, small kana).</summary>
     private static bool IsNoBreakBefore(int cp) => cp switch
     {
         ',' or '.' or '!' or '?' or ':' or ';' or ')' or ']' or '}' => true,
+        WordJoiner => true,
         0x3001 or 0x3002 or 0x3009 or 0x300B or 0x300D or 0x300F or 0x3011
             or 0x3015 or 0x3017 or 0x3019 or 0x301B => true,  // 、。〉》」』】〕〗〙〛
         0x3005 or 0x301C or 0x30FC => true,                   // 々〜ー
@@ -367,6 +372,7 @@ public static class TextWrapper
     private static bool IsNoBreakAfter(int cp) => cp switch
     {
         '(' or '[' or '{' => true,
+        WordJoiner => true,
         0x3008 or 0x300A or 0x300C or 0x300E or 0x3010
             or 0x3014 or 0x3016 or 0x3018 or 0x301A => true,  // 〈《「『【〔〖〘〚
         0xFF08 or 0xFF3B or 0xFF5B or 0xFF62 => true,         // （［｛｢
