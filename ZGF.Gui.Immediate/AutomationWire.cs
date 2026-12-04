@@ -811,6 +811,10 @@ public static class AutomationWire
                 w.WriteString("kind", "windowStateRequested");
                 w.WriteString("state", state.State.ToString());
                 break;
+            case AutomationEffect.FullscreenRequested fullscreen:
+                w.WriteString("kind", "fullscreenRequested");
+                w.WriteBoolean("fullscreen", fullscreen.Fullscreen);
+                break;
             case AutomationEffect.PointerLockChanged locked:
                 w.WriteString("kind", "pointerLockChanged");
                 w.WriteBoolean("locked", locked.Locked);
@@ -1023,10 +1027,11 @@ public static class AutomationWire
 
     private static AutomationEffect ReadEffect(JsonElement element)
     {
-        var kind = Fields.Of(element, "effect", ["kind"], ["state", "locked", "path", "url", "title", "text"]).Str("kind");
+        var kind = Fields.Of(element, "effect", ["kind"], ["state", "fullscreen", "locked", "path", "url", "title", "text"]).Str("kind");
         var members = kind switch
         {
             "windowStateRequested" => new[] { "kind", "state" },
+            "fullscreenRequested" => ["kind", "fullscreen"],
             "pointerLockChanged" => ["kind", "locked"],
             "fileOpened" or "fileRevealed" or "folderOpened" => ["kind", "path"],
             "urlOpened" => ["kind", "url"],
@@ -1040,6 +1045,7 @@ public static class AutomationWire
             "windowHidden" => new AutomationEffect.WindowHidden(),
             "broughtToFront" => new AutomationEffect.BroughtToFront(),
             "windowStateRequested" => new AutomationEffect.WindowStateRequested(ParseName<WindowState>(effect.Str("state"), "state")),
+            "fullscreenRequested" => new AutomationEffect.FullscreenRequested(effect.Bool("fullscreen")),
             "pointerLockChanged" => new AutomationEffect.PointerLockChanged(effect.Bool("locked")),
             "fileOpened" => new AutomationEffect.FileOpened(effect.Str("path")),
             "fileRevealed" => new AutomationEffect.FileRevealed(effect.Str("path")),

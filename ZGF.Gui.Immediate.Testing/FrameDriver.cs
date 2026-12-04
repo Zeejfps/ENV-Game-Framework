@@ -77,6 +77,8 @@ internal sealed class FrameDriver<TState> where TState : class, IUiState
     public int CompositionResets { get; private set; }
     public bool QuitRequested { get; private set; }
     public WindowState? RequestedWindowState { get; private set; }
+    public bool? RequestedFullscreen { get; private set; }
+    public bool IsFullscreen { get; set; }
     public bool FrontRequested { get; private set; }
     public uint WindowBackground { get; private set; }
     public WindowBounds WindowBounds { get; set; }
@@ -424,7 +426,8 @@ internal sealed class FrameDriver<TState> where TState : class, IUiState
         _target.BeginFrame();
 
         _ui.WindowBounds = WindowBounds;
-        _ui.CanDrawTitleBar = CanDrawTitleBar;
+        _ui.IsFullscreen = IsFullscreen;
+        _ui.CanDrawTitleBar = CanDrawTitleBar && !IsFullscreen;
         _ui.CaptionButtons = CaptionButtons;
         _ui.HiddenTop = HiddenTop;
         _ui.CaptionButtonState = CaptionButtonState;
@@ -449,6 +452,7 @@ internal sealed class FrameDriver<TState> where TState : class, IUiState
         }
         QuitRequested = _ui.QuitRequested;
         RequestedWindowState = _ui.RequestedWindowState;
+        RequestedFullscreen = _ui.RequestedFullscreen;
         FrontRequested = _ui.IsFrontRequested;
         WindowBackground = _ui.WindowBackground;
         TitleBarBackground = _ui.TitleBarBackground;

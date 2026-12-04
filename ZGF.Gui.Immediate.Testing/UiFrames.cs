@@ -126,6 +126,17 @@ public sealed class UiFrames<TState> where TState : class, IUiState
     /// <summary>The state the last frame asked the window for, or null when it asked for none.</summary>
     public WindowState? RequestedWindowState => _driver.RequestedWindowState;
 
+    /// <summary>Whether the last frame asked for the window to be fullscreen (true) or back in its frame (false); null
+    /// when it asked neither. Nothing takes it: set <see cref="IsFullscreen"/> to say the window is.</summary>
+    public bool? RequestedFullscreen => _driver.RequestedFullscreen;
+
+    /// <summary>Whether the window is fullscreen, as <see cref="Ui.IsFullscreen"/> tells the frames from the next.</summary>
+    public bool IsFullscreen
+    {
+        get => _driver.IsFullscreen;
+        set => _driver.IsFullscreen = value;
+    }
+
     /// <summary>Whether the last frame asked for the window to come to the front.</summary>
     public bool FrontRequested => _driver.FrontRequested;
 

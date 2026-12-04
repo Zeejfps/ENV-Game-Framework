@@ -17,6 +17,9 @@ public abstract record AutomationEffect
     /// <summary>A frame asked to minimize, maximize or restore the main window.</summary>
     public sealed record WindowStateRequested(WindowState State) : AutomationEffect;
 
+    /// <summary>The frame asked for the window to be fullscreen, or back in its frame.</summary>
+    public sealed record FullscreenRequested(bool Fullscreen) : AutomationEffect;
+
     /// <summary>The pointer would have been locked to the window, or freed.</summary>
     public sealed record PointerLockChanged(bool Locked) : AutomationEffect;
 

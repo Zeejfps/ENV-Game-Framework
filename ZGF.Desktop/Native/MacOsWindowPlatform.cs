@@ -7,6 +7,8 @@ namespace ZGF.Desktop;
 [SupportedOSPlatform("macos")]
 internal sealed unsafe class MacOsWindowPlatform : WindowPlatform
 {
+    public override bool FullscreenMinimizesWhenLeft => true;
+
     // The windows whose pinches are watched, by NSWindow, and the content view classes taught to answer them. GLFW's
     // view doesn't implement magnifyWithEvent:, so AppKit would pass a pinch up the responder chain and drop it; the
     // method added to its class hands it to the window it is in. Both are touched only on the main thread.

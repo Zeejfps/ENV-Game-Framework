@@ -132,6 +132,18 @@ internal sealed class FakeWindow : IWindow
         OnMinimizedChanged?.Invoke(false);
     }
 
+    public bool IsFullscreen { get; private set; }
+
+    public void EnterFullscreen() => IsFullscreen = true;
+
+    public void LeaveFullscreen(int screenX, int screenY, int widthPoints, int heightPoints)
+    {
+        if (!IsFullscreen) return;
+        IsFullscreen = false;
+        SetPosition(screenX, screenY);
+        SetSize(widthPoints, heightPoints);
+    }
+
     public void SetMousePassThrough(bool passThrough) => MousePassThrough = passThrough;
     public void CapturePointer(Action<PointI> onOutsideClick) => PointerCapture = onOutsideClick;
     public void ReleasePointerCapture() => PointerCapture = null;

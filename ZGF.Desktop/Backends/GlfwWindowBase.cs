@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using GLFW;
+using Monitor = GLFW.Monitor;
 using ZGF.Desktop.Input;
 using ZGF.Geometry;
 using ZGF.KeyboardModule;
@@ -193,6 +194,54 @@ public abstract class GlfwWindowBase : IWindow
     public void Maximize() => GLFW.Glfw.MaximizeWindow(GlfwWindow);
 
     public void Restore() => GLFW.Glfw.RestoreWindow(GlfwWindow);
+
+    public bool IsFullscreen => GLFW.Glfw.GetWindowMonitor(GlfwWindow) != Monitor.None;
+
+    public void EnterFullscreen()
+    {
+        if (IsFullscreen) return;
+        var monitor = MonitorHoldingMiddle();
+        if (monitor == Monitor.None) return;
+        var mode = GLFW.Glfw.GetVideoMode(monitor);
+        GLFW.Glfw.SetWindowAttribute(GlfwWindow, WindowAttribute.AutoIconify, Platform.FullscreenMinimizesWhenLeft);
+        GLFW.Glfw.SetWindowMonitor(GlfwWindow, monitor, 0, 0, mode.Width, mode.Height, mode.RefreshRate);
+        Platform.AfterEnterFullscreen(NativeHandle);
+        NeedsRedraw = true;
+    }
+
+    public void LeaveFullscreen(int screenX, int screenY, int widthPoints, int heightPoints)
+    {
+        if (!IsFullscreen) return;
+        GLFW.Glfw.SetWindowMonitor(GlfwWindow, Monitor.None, screenX, screenY, widthPoints, heightPoints, 0);
+        // GLFW places the window by its frame's styles; a content reaching under the title bar is put back where it was
+        // the way SetPosition and SetSize put it.
+        SetPosition(screenX, screenY);
+        SetSize(widthPoints, heightPoints);
+        NeedsRedraw = true;
+    }
+
+    /// <summary>The monitor holding the window's middle, else the nearest to it, else the primary one; none when no
+    /// monitor is connected.</summary>
+    private Monitor MonitorHoldingMiddle()
+    {
+        GLFW.Glfw.GetWindowPosition(GlfwWindow, out var x, out var y);
+        var middleX = x + _width / 2;
+        var middleY = y + _height / 2;
+        var best = Monitor.None;
+        var bestDistance = long.MaxValue;
+        foreach (var monitor in GLFW.Glfw.Monitors)
+        {
+            GLFW.Glfw.GetMonitorPosition(monitor, out var left, out var top);
+            var mode = GLFW.Glfw.GetVideoMode(monitor);
+            var dx = middleX < left ? left - middleX : middleX >= left + mode.Width ? middleX - (left + mode.Width - 1) : 0;
+            var dy = middleY < top ? top - middleY : middleY >= top + mode.Height ? middleY - (top + mode.Height - 1) : 0;
+            var distance = (long)dx * dx + (long)dy * dy;
+            if (distance >= bestDistance) continue;
+            best = monitor;
+            bestDistance = distance;
+        }
+        return best == Monitor.None ? GLFW.Glfw.PrimaryMonitor : best;
+    }
 
     // GLFW places and sizes the window by the frame its styles describe, title bar included, so while
     // the content reaches under the title bar each call is offset by the title bar's height.

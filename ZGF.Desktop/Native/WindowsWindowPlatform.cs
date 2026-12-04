@@ -318,4 +318,15 @@ internal sealed class WindowsWindowPlatform : WindowPlatform
 
     [DllImport("user32.dll")]
     private static extern bool EnableWindow(IntPtr hwnd, bool enabled);
+
+    private static readonly IntPtr HWND_NOTOPMOST = new(-2);
+    private const uint SWP_NOMOVE_NOSIZE_NOACTIVATE = 0x0002 | 0x0001 | 0x0010;
+
+    /// <summary>GLFW makes a fullscreen window topmost, which would keep a browser the app opens (sign-in) under it;
+    /// taken off, it stays over the taskbar while it has focus, as a borderless window covering its monitor does.</summary>
+    public override void AfterEnterFullscreen(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE_NOSIZE_NOACTIVATE);
+    }
 }

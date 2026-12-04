@@ -59,6 +59,8 @@ public sealed class AutomationModeTests
         private WindowBounds? _bounds;
         public int Clicks;
         public int Frames;
+        public bool Fullscreen;
+        public bool CouldDrawTitleBar;
         public float Scale = 1f;
         public bool PopupOpen;
         public bool DialogOpen;
@@ -123,6 +125,15 @@ public sealed class AutomationModeTests
                     ui.PickFile("Open a note", null, null, path => Picked = path);
                 if (ui.Button("Help", id: "help"))
                     ui.OpenUrl("https://example.com/help");
+                if (ui.Button("Fullscreen", id: "fullscreen"))
+                {
+                    if (ui.IsFullscreen)
+                        ui.LeaveFullscreen();
+                    else
+                        ui.EnterFullscreen();
+                }
+                Fullscreen = ui.IsFullscreen;
+                CouldDrawTitleBar = ui.CanDrawTitleBar;
                 if (ui.Button("Save", id: "save"))
                     ui.PickSaveFile("Save a note", null, "note.md", null, path => Picked = path, () => SaveCancelled = true);
                 if (ui.Button("Share", id: "share"))
@@ -376,6 +387,27 @@ public sealed class AutomationModeTests
 
         Click(automation, "help");
         Assert.Equal(new AutomationEffect[] { new AutomationEffect.UrlOpened("https://example.com/help") }, automation.Effects());
+    }
+
+    [AutomatedHostFact]
+    public void Fullscreen_is_asked_for_and_left_and_the_frame_is_told()
+    {
+        var app = new TestApp();
+        using var running = RunningHost.Start(app);
+        var automation = running.Automation;
+        automation.WaitUntilReady(Timeout);
+        Assert.False(app.Fullscreen);
+
+        Click(automation, "fullscreen");
+        automation.WaitUntilReady(Timeout);
+        Assert.True(app.Fullscreen);
+        Assert.False(app.CouldDrawTitleBar);
+
+        Click(automation, "fullscreen");
+        automation.WaitUntilReady(Timeout);
+        Assert.False(app.Fullscreen);
+        Assert.Equal(new AutomationEffect[] { new AutomationEffect.FullscreenRequested(true), new AutomationEffect.FullscreenRequested(false) },
+            automation.Effects());
     }
 
     [AutomatedHostFact]

@@ -92,6 +92,18 @@ public interface IWindow : IDisposable
     void Maximize();
     // Back from minimized or maximized to the window's normal size and place.
     void Restore();
+    // Whether the window covers its monitor, borderless, from EnterFullscreen until LeaveFullscreen. Not maximized:
+    // a maximized window keeps its frame and leaves the taskbar or dock in sight.
+    bool IsFullscreen { get; }
+    // Makes the window cover the monitor it is on (the one holding its middle), borderless, at the monitor's own video
+    // mode, so the display never changes mode: GLFW's windowed full screen, which Windows takes off topmost, so other
+    // windows (a browser) can come over it; X11 and Wayland ask the window manager or compositor for it (gamescope
+    // included); on macOS GLFW floats it over the menu bar and the Dock, and minimizes it when another app comes
+    // forward. Nothing while already fullscreen.
+    void EnterFullscreen();
+    // Puts a fullscreen window back in its frame at the bounds given, in screen coordinates as GetPosition and
+    // Width/Height read them; the caller maximizes it again if it was. Nothing while not fullscreen.
+    void LeaveFullscreen(int screenX, int screenY, int widthPoints, int heightPoints);
     void SetPosition(int screenX, int screenY);
     void SetSize(int widthPoints, int heightPoints);
     void GetPosition(out int screenX, out int screenY);

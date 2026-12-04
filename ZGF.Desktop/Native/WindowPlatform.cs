@@ -56,5 +56,14 @@ internal class WindowPlatform
 
     public virtual void SetInputEnabled(IntPtr window, bool enabled) { }
 
+    /// <summary>Whether a fullscreen window is minimized when it loses focus, as GLFW does by default: on macOS, where
+    /// GLFW floats a fullscreen window over the menu bar and every other app's windows, so that another app brought
+    /// forward (a browser opened for sign-in) is seen. Elsewhere it stays, as another app's window can come over it.</summary>
+    public virtual bool FullscreenMinimizesWhenLeft => false;
+
+    /// <summary>After GLFW made <paramref name="window"/> fullscreen: lets other windows come over it where GLFW keeps
+    /// it above them.</summary>
+    public virtual void AfterEnterFullscreen(IntPtr window) { }
+
     public virtual void SetOwner(IntPtr window, IntPtr owner) { }
 }
