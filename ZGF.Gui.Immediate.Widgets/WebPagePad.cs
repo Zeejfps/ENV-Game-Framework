@@ -95,10 +95,13 @@ public static class WebPagePad
     }
 
     /// <summary>Scrolls <paramref name="page"/> at <paramref name="center"/>, in the page's points, by the right stick, as a
-    /// wheel would; for a page under a keyboard too, so the field typed into can be brought above it.</summary>
-    public static void ScrollByStick(this Ui ui, WebPage page, PointF center)
+    /// wheel would, while what records it is the topmost layer; a page under a keyboard is scrolled by
+    /// <see cref="UiWidgets.TypeIntoPage"/>.</summary>
+    public static void ScrollByStick(this Ui ui, WebPage page, PointF center) => Scroll(ui, page, center, ui.Input.GamepadScroll);
+
+    /// <summary>Scrolls <paramref name="page"/> at <paramref name="center"/> by <paramref name="scroll"/>, a stick's lean.</summary>
+    internal static void Scroll(Ui ui, WebPage page, PointF center, PointF scroll)
     {
-        var scroll = ui.Input.GamepadScroll;
         if (scroll.X == 0f && scroll.Y == 0f)
             return;
         page.View.SendMouseWheel(center.X, center.Y, -scroll.X * StickWheel * ui.DeltaTime, -scroll.Y * StickWheel * ui.DeltaTime,

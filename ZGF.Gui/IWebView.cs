@@ -173,47 +173,53 @@ public abstract record WebEditableFocus
 
 /// <summary>
 /// Which element taking text has focus, from what each frame of a page reports as focus moves within it. Frames of other
-/// origins report from processes of their own, so reports can cross: a frame that gained a field says so, the field it
-/// replaced being no longer focused; a frame saying it lost one is taken only while it was the frame holding it, so a late
-/// word from the frame focus left never clears the field focus went to. Pure.
+/// origins report from processes of their own, so reports can arrive out of order: each says when focus moved, on a clock
+/// every process of the machine shares (<see cref="System.Diagnostics.Stopwatch.GetTimestamp"/>), and one older than the
+/// newest taken is dropped, as is one from before the page was last replaced; a frame saying it lost a field is taken only
+/// while it was the frame holding it. So a late word from the frame focus left, that it gained a field or lost one, never
+/// overrides the field focus went to. Pure.
 /// </summary>
 public sealed class EditableFocusTracker
 {
     private string? _frame;
+    private long _newest = long.MinValue;
 
     public WebEditableFocus Current { get; private set; } = new WebEditableFocus.None();
 
-    /// <summary>Takes a frame's report; true when a field gained focus, each time one does, or when focus left the fields.
-    /// </summary>
-    public bool Report(string frame, WebEditableFocus focus)
+    /// <summary>Takes a frame's report of focus moving at <paramref name="at"/>; true when a field gained focus, each time one
+    /// does, or when focus left the fields.</summary>
+    public bool Report(string frame, WebEditableFocus focus, long at)
     {
-        WebEditableFocus next;
+        if (at < _newest)
+            return false;
         switch (focus)
         {
             case WebEditableFocus.Field:
                 // Each report of a field is a field newly focused: frames report only as focus moves.
+                _newest = at;
                 _frame = frame;
                 Current = focus;
                 return true;
             case WebEditableFocus.None:
                 if (_frame != frame)
                     return false;
+                _newest = at;
                 _frame = null;
-                next = focus;
-                break;
+                if (Current is WebEditableFocus.None)
+                    return false;
+                Current = focus;
+                return true;
             default:
                 throw new ArgumentOutOfRangeException(nameof(focus), focus, null);
         }
-        if (next == Current)
-            return false;
-        Current = next;
-        return true;
     }
 
-    /// <summary>The page was replaced: nothing in it has focus. True when <see cref="Current"/> changed.</summary>
-    public bool Reset()
+    /// <summary>The page was replaced at <paramref name="at"/>: nothing in it has focus, and nothing its documents reported
+    /// before then counts. True when <see cref="Current"/> changed.</summary>
+    public bool Reset(long at)
     {
         _frame = null;
+        _newest = Math.Max(_newest, at);
         if (Current is WebEditableFocus.None)
             return false;
         Current = new WebEditableFocus.None();

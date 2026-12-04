@@ -108,9 +108,12 @@ internal sealed class CefWebViewClient : CefClient
             _owner.RaiseMessage(arguments.GetString(0));
             return true;
         }
-        if (message.Name == ZgfCefRenderApp.FocusMessage && arguments != null && arguments.Count >= 3)
+        if (message.Name == ZgfCefRenderApp.FocusMessage && arguments != null && arguments.Count >= 4)
         {
-            _owner.OnFocusReport(arguments.GetString(0), FocusOf(arguments));
+            // A report whose time cannot be read is dropped rather than taken as the newest.
+            if (long.TryParse(arguments.GetString(3), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture,
+                    out var at))
+                _owner.OnFocusReport(arguments.GetString(0), FocusOf(arguments), at);
             return true;
         }
         return false;
@@ -121,8 +124,8 @@ internal sealed class CefWebViewClient : CefClient
     {
         if (!arguments.GetBool(1))
             return new WebEditableFocus.None();
-        WebRect? bounds = arguments.Count >= 7
-            ? _owner.ToLogical(arguments.GetInt(3), arguments.GetInt(4), arguments.GetInt(5), arguments.GetInt(6))
+        WebRect? bounds = arguments.Count >= 8
+            ? _owner.ToLogical(arguments.GetInt(4), arguments.GetInt(5), arguments.GetInt(6), arguments.GetInt(7))
             : null;
         return new WebEditableFocus.Field(bounds, arguments.GetBool(2));
     }

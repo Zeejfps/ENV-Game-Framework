@@ -58,6 +58,11 @@ public abstract partial class Ui
     /// <summary>Whether text is being entered through <see cref="TextEntry"/> now, into any field.</summary>
     public bool IsEnteringText => _entry != null && _entry.Ended == null;
 
+    /// <summary>The right stick, as <see cref="UiInput.GamepadScroll"/> reads it, while text is being entered, read in whichever
+    /// layer is recorded: a keyboard over the field leaves the stick to it, so what is typed into (a page) can scroll, as to
+    /// bring the field above the keyboard; zero while no text is entered.</summary>
+    public ZGF.Geometry.PointF TextEntryScroll => IsEnteringText ? _input.GamepadScroll : default;
+
     /// <summary>Whether the field with <paramref name="fieldId"/> is being typed into through <see cref="TextEntry"/>, or its
     /// entry ended with something it has yet to take, so it is still being edited, though focus is elsewhere.</summary>
     public bool HoldsTextEntry(int fieldId) => _entry != null && _entry.Request.Field == fieldId;

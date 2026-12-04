@@ -292,13 +292,13 @@ internal sealed class CefWebView : IWebView
 
     internal void OnPageReplaced()
     {
-        if (_editableFocus.Reset())
+        if (_editableFocus.Reset(Stopwatch.GetTimestamp()))
             EditableFocusChanged?.Invoke(_editableFocus.Current);
     }
 
-    internal void OnFocusReport(string frame, WebEditableFocus focus)
+    internal void OnFocusReport(string frame, WebEditableFocus focus, long at)
     {
-        if (_editableFocus.Report(frame, focus))
+        if (_editableFocus.Report(frame, focus, at))
             EditableFocusChanged?.Invoke(_editableFocus.Current);
     }
 

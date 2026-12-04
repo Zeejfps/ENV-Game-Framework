@@ -23,8 +23,9 @@ public sealed class ZgfCefRenderApp : CefApp
     public const string FrameStartScriptsKey = "zgf_frame_start_scripts";
 
     /// <summary>Process message each frame sends the browser process as focus moves within it: the frame's identifier,
-    /// whether what gained focus takes text, whether it takes several lines, and, for the top frame alone, its bounds in
-    /// device pixels (x, y, width, height).</summary>
+    /// whether what gained focus takes text, whether it takes several lines, when it moved (a
+    /// <see cref="System.Diagnostics.Stopwatch"/> timestamp, as text), and, for the top frame alone, its bounds in device pixels
+    /// (x, y, width, height).</summary>
     public const string FocusMessage = "zgf_focus";
 
     private readonly ZgfRenderProcessHandler _renderProcessHandler = new();
@@ -61,9 +62,11 @@ public sealed class ZgfCefRenderApp : CefApp
         }
 
         // Called in the process rendering the frame focus moved in, so a cross-origin frame running in a process of its own
-        // reports from there; each report says which frame it is, as reports from two processes can cross.
+        // reports from there; each report says which frame it is and when focus moved, on the clock every process of the
+        // machine shares, as reports from two processes can cross.
         protected override void OnFocusedNodeChanged(CefBrowser browser, CefFrame frame, CefDomNode node)
         {
+            var at = System.Diagnostics.Stopwatch.GetTimestamp();
             if (frame == null)
                 return;
             using var message = CefProcessMessage.Create(FocusMessage);
@@ -83,12 +86,13 @@ public sealed class ZgfCefRenderApp : CefApp
                 if (frame.IsMain)
                 {
                     var bounds = node.GetElementBounds();
-                    list.SetInt(3, bounds.X);
-                    list.SetInt(4, bounds.Y);
-                    list.SetInt(5, bounds.Width);
-                    list.SetInt(6, bounds.Height);
+                    list.SetInt(4, bounds.X);
+                    list.SetInt(5, bounds.Y);
+                    list.SetInt(6, bounds.Width);
+                    list.SetInt(7, bounds.Height);
                 }
             }
+            list.SetString(3, at.ToString(System.Globalization.CultureInfo.InvariantCulture));
             frame.SendProcessMessage(CefProcessId.Browser, message);
         }
 

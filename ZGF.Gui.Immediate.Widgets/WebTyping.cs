@@ -1,4 +1,5 @@
 using ZGF.Desktop;
+using ZGF.Geometry;
 using ZGF.Gui;
 using ZGF.KeyboardModule;
 
@@ -118,11 +119,14 @@ public static partial class UiWidgets
     /// the keyboard keeps from covering where it can (an empty rect where it is not known). It edits in place; Steam's
     /// keyboard that replaces a field's text has nothing to give a page and ends at once. Where <paramref name="enterSubmits"/>
     /// is false, Enter is never sent, a line break or the keyboard's Done included, so closing it never submits a form, as a
-    /// payment's. Call it every frame while the keyboard should be up; true while it is, false once it has ended (closed, or it
-    /// could not begin).
+    /// payment's. Call it every frame while the keyboard should be up, before the page is drawn; true while it is, false once it
+    /// has ended (closed, or it could not begin). Entry owns the input from the frame it begins: focus leaves the page at once,
+    /// so what a hardware keyboard sends that frame reaches the page once, through the entry, not also straight from the page's
+    /// element. While it is up, the right stick scrolls the page at <paramref name="scrollAt"/>, in the page's points, where it
+    /// is given (<see cref="Ui.TextEntryScroll"/>), to bring a field the keyboard covers above it.
     /// </summary>
     public static bool TypeIntoPage(this Ui ui, string id, WebPage page, UiRect field, TextEntryKind kind = TextEntryKind.SingleLine,
-        bool enterSubmits = true)
+        bool enterSubmits = true, PointF? scrollAt = null)
     {
         var fieldId = ui.GetId(id);
         if (!ui.HoldsTextEntry(fieldId))
@@ -130,7 +134,10 @@ public static partial class UiWidgets
             var request = new TextEntryRequest(fieldId, field, kind, "", new TextEntrySelection(0, 0), null, ui.TextLanguage);
             if (!ui.BeginTextEntry(request))
                 return false;
+            ui.ClearFocus();
         }
+        if (scrollAt != null)
+            WebPagePad.Scroll(ui, page, scrollAt.Value, ui.TextEntryScroll);
         switch (ui.TakeTextEntry(fieldId))
         {
             case TextEntryStep.Typing typing:

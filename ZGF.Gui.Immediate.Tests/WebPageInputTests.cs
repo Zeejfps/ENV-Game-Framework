@@ -40,12 +40,12 @@ public sealed class WebPageInputTests
         var tracker = new EditableFocusTracker();
         var card = new WebEditableFocus.Field(null, MultiLine: false);
 
-        Assert.True(tracker.Report("top", new WebEditableFocus.Field(new WebRect(1f, 2f, 3f, 4f), false)));
-        Assert.True(tracker.Report("stripe", card));
-        Assert.False(tracker.Report("top", new WebEditableFocus.None()));
+        Assert.True(tracker.Report("top", new WebEditableFocus.Field(new WebRect(1f, 2f, 3f, 4f), false), at: 10));
+        Assert.True(tracker.Report("stripe", card, at: 20));
+        Assert.False(tracker.Report("top", new WebEditableFocus.None(), at: 15));
         Assert.Equal(card, tracker.Current);
 
-        Assert.True(tracker.Report("stripe", new WebEditableFocus.None()));
+        Assert.True(tracker.Report("stripe", new WebEditableFocus.None(), at: 30));
         Assert.IsType<WebEditableFocus.None>(tracker.Current);
     }
 
@@ -55,11 +55,37 @@ public sealed class WebPageInputTests
         var tracker = new EditableFocusTracker();
         var field = new WebEditableFocus.Field(null, false);
 
-        Assert.True(tracker.Report("a", field));
-        Assert.True(tracker.Report("a", field));
-        Assert.True(tracker.Reset());
-        Assert.False(tracker.Reset());
-        Assert.False(tracker.Report("a", new WebEditableFocus.None()));
+        Assert.True(tracker.Report("a", field, at: 1));
+        Assert.True(tracker.Report("a", field, at: 2));
+        Assert.True(tracker.Reset(at: 3));
+        Assert.False(tracker.Reset(at: 4));
+        Assert.False(tracker.Report("a", new WebEditableFocus.None(), at: 5));
+    }
+
+    [Fact]
+    public void A_late_word_from_the_frame_focus_left_that_it_gained_a_field_is_dropped_and_its_late_none_with_it()
+    {
+        var tracker = new EditableFocusTracker();
+        var b = new WebEditableFocus.Field(null, false);
+
+        // Focus went from A to B: B's report came first, then A's own, older, that it gained one, then that it lost it.
+        Assert.True(tracker.Report("b", b, at: 20));
+        Assert.False(tracker.Report("a", new WebEditableFocus.Field(new WebRect(0f, 0f, 1f, 1f), false), at: 10));
+        Assert.False(tracker.Report("a", new WebEditableFocus.None(), at: 15));
+
+        Assert.Equal(b, tracker.Current);
+    }
+
+    [Fact]
+    public void Reports_from_before_the_page_was_replaced_are_dropped()
+    {
+        var tracker = new EditableFocusTracker();
+
+        tracker.Reset(at: 100);
+
+        Assert.False(tracker.Report("old", new WebEditableFocus.Field(null, false), at: 90));
+        Assert.IsType<WebEditableFocus.None>(tracker.Current);
+        Assert.True(tracker.Report("new", new WebEditableFocus.Field(null, false), at: 110));
     }
 
     [Fact]
