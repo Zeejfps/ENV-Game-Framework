@@ -442,6 +442,7 @@ public abstract partial class Ui
         BeginGamepad(input);
         BeginIme();
         BeginTitleBar();
+        BeginHints();
         BeginWindowState();
         if (input.WasPressed(PointerButton.Left) || input.WasPressed(PointerButton.Right) || input.WasPressed(PointerButton.Middle))
             _focusVisible = false;
@@ -477,6 +478,7 @@ public abstract partial class Ui
 
     internal void EndFrame()
     {
+        EndHints();
         KeepPresses();
         Close();
         EnsureScopesClosed();
@@ -725,7 +727,10 @@ public abstract partial class Ui
         var right = (int)PointerButton.Right;
         if (IsHovered(id) && _pressTargets[right] == id && input.WasReleased(PointerButton.Right) && !input.WasCancelled(PointerButton.Right))
             return input.Pointer;
-        if (_focused != id || !input.TakeContextMenuKeys())
+        if (_focused != id)
+            return null;
+        Hint(UsualHint.ContextMenu);
+        if (!input.TakeContextMenuKeys())
             return null;
         // Focus is kept only by an element recorded each frame, so it was laid out last frame but on the first.
         return TryGetRect(id, out var rect) ? new PointF(rect.X, rect.Bottom) : default;

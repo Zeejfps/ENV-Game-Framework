@@ -404,6 +404,8 @@ public static partial class UiWidgets
         if (hand && i.Hovered) ui.SetCursor(MouseCursor.Hand);
         if (!tabStop) return i;
         var focused = ui.TabStop(i.Id);
+        if (focused)
+            ui.Hint(UsualHint.Activate);
         activated = focused && ui.Input.TakeActivate();
         ring = focused && ui.FocusVisible;
         return i;

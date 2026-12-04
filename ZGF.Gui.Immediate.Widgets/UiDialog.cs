@@ -73,6 +73,8 @@ public static partial class UiWidgets
         });
 
         var backdrop = ui.Interact(dialogId);
+        if (closeOnEscape)
+            ui.Hint(UsualHint.Cancel);
         var escaped = closeOnEscape && ui.Input.TakeCancel();
         var dismissed = escaped || backdrop.Pressed;
 
@@ -185,6 +187,8 @@ public static partial class UiWidgets
         var theme = ui.Theme;
         var dialogId = ui.GetId(id);
         var dialog = ui.Modal(dialogId, new Box { Background = theme.Scrim });
+        if (closeOnEscape)
+            ui.Hint(UsualHint.Cancel);
         var dismissed = closeOnEscape && ui.Input.TakeCancel();
 
         var windowId = DialogCardId(dialogId);

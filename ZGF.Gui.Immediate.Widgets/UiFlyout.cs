@@ -33,6 +33,7 @@ public static partial class UiWidgets
         }
 
         var flyout = ui.Layer(id);
+        ui.Hint(UsualHint.Cancel);
         if (ui.Input.TakeCancel())
         {
             flyout.Dispose();

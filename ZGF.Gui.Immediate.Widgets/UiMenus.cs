@@ -783,6 +783,8 @@ public static partial class UiWidgets
     private static int MenuKeys(Ui ui, MenuPopup menu, bool isSubMenu)
     {
         var input = ui.Input;
+        ui.Hint(UsualHint.Activate);
+        ui.Hint(UsualHint.Cancel);
         if (input.TakeCancel())
         {
             if (isSubMenu)
