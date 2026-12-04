@@ -68,6 +68,44 @@ public sealed class HintTests
     }
 
     [Fact]
+    public void From_the_frame_a_modal_opens_only_its_hints_count_and_the_pages_come_back_the_frame_it_closes()
+    {
+        var modal = false;
+        _body = ui =>
+        {
+            ui.Hint(GamepadButton.X, "Star");
+            if (!modal) return;
+            using (ui.Modal(ui.GetId("modal")))
+                ui.Hint(GamepadButton.A, "Confirm");
+        };
+        _frames.Frame(2);
+        Assert.Equal([new GamepadHint(GamepadButton.X, "Star")], Shown());
+
+        modal = true;
+        _frames.Frame();
+        Assert.Equal([new GamepadHint(GamepadButton.A, "Confirm")], Shown());
+
+        modal = false;
+        _frames.Frame();
+        Assert.Equal([new GamepadHint(GamepadButton.X, "Star")], Shown());
+    }
+
+    [Fact]
+    public void A_page_recorded_after_its_modal_still_does_not_count()
+    {
+        _body = ui =>
+        {
+            using (ui.Modal(ui.GetId("modal")))
+                ui.Hint(GamepadButton.A, "Confirm");
+            ui.Hint(GamepadButton.X, "Star");
+            ui.NoHint(GamepadButton.A);
+        };
+        _frames.Frame();
+
+        Assert.Equal([new GamepadHint(GamepadButton.A, "Confirm")], Shown());
+    }
+
+    [Fact]
     public void A_usual_hint_needs_labels_and_never_replaces_one_said_outright()
     {
         _body = ui => ui.Hint(UsualHint.Cancel);

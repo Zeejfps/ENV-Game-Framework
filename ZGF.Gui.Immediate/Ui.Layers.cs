@@ -23,6 +23,15 @@ public abstract partial class Ui
     private List<LayerEntry> _previousLayers = new();
     private readonly List<InputBlock> _blockAbove = new();
     private readonly Stack<int> _openLayers = new();
+
+    /// <summary>The ids of the layers open now, innermost on top, beside <see cref="_openLayers"/>'s ranks.</summary>
+    private readonly Stack<int> _openLayerIds = new();
+
+    /// <summary>The id of the layer being recorded into: the innermost open, or 0 outside every layer.</summary>
+    private int RecordingLayer => _openLayerIds.Count > 0 ? _openLayerIds.Peek() : 0;
+
+    /// <summary>The id of this frame's topmost layer as recorded so far: the last begun, or 0 with none.</summary>
+    private int TopmostLayerRecorded => _layers.Count > 0 ? _layers[^1].Id : 0;
     private readonly List<SavedFocus> _savedFocus = new();
     private readonly UiInput _keyless = new();
     private readonly UiInput _inert = new();
@@ -99,6 +108,7 @@ public abstract partial class Ui
             rank = int.MaxValue;
         }
         _openLayers.Push(rank);
+        _openLayerIds.Push(id);
         _block = BlockAbove(rank);
         NoteLayerBegun();
     }
@@ -106,6 +116,7 @@ public abstract partial class Ui
     private void EndLayer()
     {
         _openLayers.Pop();
+        _openLayerIds.Pop();
         NoteLayerEnded();
         _block = BlockAbove(_openLayers.Count > 0 ? _openLayers.Peek() : -1);
     }
@@ -117,6 +128,7 @@ public abstract partial class Ui
         (_layers, _previousLayers) = (_previousLayers, _layers);
         _layers.Clear();
         _openLayers.Clear();
+        _openLayerIds.Clear();
         _modalCount = 0;
 
         _blockAbove.Clear();

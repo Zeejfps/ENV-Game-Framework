@@ -24,49 +24,51 @@ public enum UsualHint
 
 public abstract partial class Ui
 {
-    private List<GamepadHint> _hintsRecorded = new();
-    private List<GamepadHint> _hintsShown = new();
+    /// <summary>How a hint recorded this frame speaks for its button.</summary>
+    private enum HintKind : byte
+    {
+        /// <summary><see cref="Hint(GamepadButton, string)"/>: wins over usual ones, the last winning.</summary>
+        Said,
 
-    /// <summary>Whether the hint recorded for each button came from <see cref="Hint(GamepadButton, string)"/>, which a
-    /// widget's usual hint does not replace.</summary>
-    private GamepadButtons _hintsExplicit;
+        /// <summary><see cref="Hint(UsualHint)"/>: shown unless the button was said or taken back.</summary>
+        Usual,
+
+        /// <summary><see cref="NoHint"/>: takes the button's hint back, usual ones after it included.</summary>
+        Nothing,
+    }
+
+    /// <summary>A hint as recorded, with the layer it was recorded in: only those of the frame's topmost layer count,
+    /// which is known once the frame is recorded.</summary>
+    private readonly record struct RecordedHint(GamepadButton Button, string Label, HintKind Kind, int Layer);
+
+    private readonly List<RecordedHint> _hintsRecorded = new();
+    private List<GamepadHint> _hintsResolved = new();
+    private List<GamepadHint> _hintsShown = new();
 
     /// <summary>The words the built-in widgets' hints use; while null, they record none. Kept across frames: set it
     /// once, and again when the app's language changes.</summary>
     public UsualHintLabels? UsualHintLabels { get; set; }
 
-    /// <summary>What the gamepad's buttons did as of the last frame recorded, for a footer of prompts: what the topmost
-    /// layer and what has focus there said with <see cref="Hint(GamepadButton, string)"/>, and the built-in widgets'
-    /// usual hints, one per button, in the order of <see cref="GamepadButton"/>. A frame behind, as a footer is
+    /// <summary>What the gamepad's buttons did as of the last frame recorded, for a footer of prompts: what that frame's
+    /// topmost layer and what has focus there said with <see cref="Hint(GamepadButton, string)"/>, and the built-in
+    /// widgets' usual hints, one per button, in the order of <see cref="GamepadButton"/>. A frame behind, as a footer is
     /// recorded before or beside what it hints at: a frame that records other hints than these asks for the next, which
-    /// shows them. Nothing recorded under a dialog, a menu or anything
-    /// else over it is here.</summary>
+    /// shows them. Nothing recorded under a dialog, a menu or anything else over it is here, from the frame it opens.</summary>
     public IReadOnlyList<GamepadHint> Hints => _hintsShown;
 
     /// <summary>Says, for this frame, that <paramref name="button"/> does what <paramref name="label"/> says: record it
     /// where the button is taken, by the layer that takes it (B going back a page) or by what has focus (A opening
-    /// it), only while it does something. Dropped outside the topmost layer. The last hint for a button wins, and
-    /// one recorded here always wins over a built-in widget's usual one.</summary>
-    public void Hint(GamepadButton button, string label)
-    {
-        if (_block != InputBlock.None) return;
-        Record(new GamepadHint(button, label), explicitly: true);
-    }
+    /// it), only while it does something. Counted only when recorded in the frame's topmost layer. The last hint for a
+    /// button wins, and one recorded here always wins over a built-in widget's usual one.</summary>
+    public void Hint(GamepadButton button, string label) =>
+        _hintsRecorded.Add(new RecordedHint(button, label, HintKind.Said, RecordingLayer));
 
     /// <summary>Says, for this frame, that <paramref name="button"/> does nothing here, taking back any hint recorded for
-    /// it so far, a built-in widget's usual one included, which none later replaces: for an element that takes a button
-    /// it does nothing with yet, such as a focused card that opens nothing. A later
-    /// <see cref="Hint(GamepadButton, string)"/> for it still shows. Dropped outside the topmost layer.</summary>
-    public void NoHint(GamepadButton button)
-    {
-        if (_block != InputBlock.None) return;
-        for (var i = _hintsRecorded.Count - 1; i >= 0; i--)
-        {
-            if (_hintsRecorded[i].Button == button)
-                _hintsRecorded.RemoveAt(i);
-        }
-        _hintsExplicit = _hintsExplicit.With(button);
-    }
+    /// it so far in the same layer, a built-in widget's usual one included, which none later replaces: for an element
+    /// that takes a button it does nothing with yet, such as a focused card that opens nothing. A later
+    /// <see cref="Hint(GamepadButton, string)"/> for it still shows.</summary>
+    public void NoHint(GamepadButton button) =>
+        _hintsRecorded.Add(new RecordedHint(button, "", HintKind.Nothing, RecordingLayer));
 
     /// <summary>Says, for this frame, that the button of <paramref name="hint"/> does what it usually does, worded by
     /// <see cref="UsualHintLabels"/>: what a built-in widget records where it takes the button. Nothing while there
@@ -74,7 +76,7 @@ public abstract partial class Ui
     public void Hint(UsualHint hint)
     {
         var labels = UsualHintLabels;
-        if (labels == null || _block != InputBlock.None) return;
+        if (labels == null) return;
         var (button, label) = hint switch
         {
             UsualHint.Activate => (GamepadButton.A, labels.Activate),
@@ -82,47 +84,67 @@ public abstract partial class Ui
             UsualHint.ContextMenu => (GamepadButton.Menu, labels.ContextMenu),
             _ => throw new ArgumentOutOfRangeException(nameof(hint), hint, "Not a usual hint."),
         };
-        Record(new GamepadHint(button, label), explicitly: false);
+        _hintsRecorded.Add(new RecordedHint(button, label, HintKind.Usual, RecordingLayer));
     }
 
-    private void Record(GamepadHint hint, bool explicitly)
-    {
-        var index = -1;
-        for (var i = 0; i < _hintsRecorded.Count; i++)
-        {
-            if (_hintsRecorded[i].Button != hint.Button) continue;
-            index = i;
-            break;
-        }
-        if (index < 0)
-        {
-            if (!explicitly && _hintsExplicit.Contains(hint.Button)) return;
-            _hintsRecorded.Add(hint);
-        }
-        else
-        {
-            if (!explicitly && _hintsExplicit.Contains(hint.Button)) return;
-            _hintsRecorded[index] = hint;
-        }
-        if (explicitly)
-            _hintsExplicit = _hintsExplicit.With(hint.Button);
-    }
-
-    /// <summary>Asks for the next frame when this one recorded other hints than it shows, so they never wait on
-    /// something else to draw it.</summary>
+    /// <summary>Resolves the hints of the frame's topmost layer, the only ones that count, in the order recorded, then
+    /// in button order; asks for the next frame when they differ from those shown, so they never wait on something
+    /// else to draw it. Run once every layer of the frame is recorded.</summary>
     private void EndHints()
     {
-        _hintsRecorded.Sort(static (a, b) => a.Button.CompareTo(b.Button));
-        if (!_hintsRecorded.SequenceEqual(_hintsShown))
+        var top = TopmostLayerRecorded;
+        _hintsResolved.Clear();
+        var said = GamepadButtons.None;
+        foreach (var recorded in _hintsRecorded)
+        {
+            if (recorded.Layer != top) continue;
+            var index = IndexOfHint(recorded.Button);
+            switch (recorded.Kind)
+            {
+                case HintKind.Said:
+                    Put(index, new GamepadHint(recorded.Button, recorded.Label));
+                    said = said.With(recorded.Button);
+                    break;
+                case HintKind.Usual:
+                    if (!said.Contains(recorded.Button))
+                        Put(index, new GamepadHint(recorded.Button, recorded.Label));
+                    break;
+                case HintKind.Nothing:
+                    if (index >= 0)
+                        _hintsResolved.RemoveAt(index);
+                    said = said.With(recorded.Button);
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(recorded), recorded.Kind, "Not a kind of hint.");
+            }
+        }
+        _hintsResolved.Sort(static (a, b) => a.Button.CompareTo(b.Button));
+        if (!_hintsResolved.SequenceEqual(_hintsShown))
             RequestUpdate();
     }
 
-    /// <summary>The hints the frame just recorded become <see cref="Hints"/>, in button order (<see cref="EndHints"/> sorted them), and a new frame records
-    /// its own.</summary>
+    private int IndexOfHint(GamepadButton button)
+    {
+        for (var i = 0; i < _hintsResolved.Count; i++)
+        {
+            if (_hintsResolved[i].Button == button)
+                return i;
+        }
+        return -1;
+    }
+
+    private void Put(int index, GamepadHint hint)
+    {
+        if (index < 0)
+            _hintsResolved.Add(hint);
+        else
+            _hintsResolved[index] = hint;
+    }
+
+    /// <summary>The hints the frame just resolved become <see cref="Hints"/>, and a new frame records its own.</summary>
     private void BeginHints()
     {
-        (_hintsShown, _hintsRecorded) = (_hintsRecorded, _hintsShown);
+        (_hintsShown, _hintsResolved) = (_hintsResolved, _hintsShown);
         _hintsRecorded.Clear();
-        _hintsExplicit = GamepadButtons.None;
     }
 }
