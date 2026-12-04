@@ -45,7 +45,8 @@ public interface IWebView : IDisposable
 
     /// <summary>Raised (on the UI thread) when an element that takes text gains focus, or focus leaves it, in any frame of
     /// the page, a cross-origin frame included (as a payment form's): for a host with no keyboard to bring one up. Raised
-    /// only when what it says changes.</summary>
+    /// each time a field gains focus, though it looks like the last (as the next field of a form in another origin's frame,
+    /// whose bounds are not known), and once focus leaves the fields.</summary>
     event Action<WebEditableFocus>? EditableFocusChanged;
 
     // --- Off-screen surface (UI thread only) ----------------------------------
@@ -182,16 +183,18 @@ public sealed class EditableFocusTracker
 
     public WebEditableFocus Current { get; private set; } = new WebEditableFocus.None();
 
-    /// <summary>Takes a frame's report; true when <see cref="Current"/> changed.</summary>
+    /// <summary>Takes a frame's report; true when a field gained focus, each time one does, or when focus left the fields.
+    /// </summary>
     public bool Report(string frame, WebEditableFocus focus)
     {
         WebEditableFocus next;
         switch (focus)
         {
             case WebEditableFocus.Field:
+                // Each report of a field is a field newly focused: frames report only as focus moves.
                 _frame = frame;
-                next = focus;
-                break;
+                Current = focus;
+                return true;
             case WebEditableFocus.None:
                 if (_frame != frame)
                     return false;

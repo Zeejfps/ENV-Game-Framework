@@ -50,13 +50,13 @@ public sealed class WebPageInputTests
     }
 
     [Fact]
-    public void The_same_report_twice_changes_nothing_and_a_new_page_clears_the_field()
+    public void Each_field_focused_is_told_though_it_looks_like_the_last_and_a_new_page_clears_the_field()
     {
         var tracker = new EditableFocusTracker();
         var field = new WebEditableFocus.Field(null, false);
 
         Assert.True(tracker.Report("a", field));
-        Assert.False(tracker.Report("a", field));
+        Assert.True(tracker.Report("a", field));
         Assert.True(tracker.Reset());
         Assert.False(tracker.Reset());
         Assert.False(tracker.Report("a", new WebEditableFocus.None()));

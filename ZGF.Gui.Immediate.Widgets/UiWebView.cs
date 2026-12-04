@@ -39,6 +39,8 @@ public sealed class WebPage : IDisposable
         View.EditableFocusChanged += focus =>
         {
             EditableFocus = focus;
+            if (focus is WebEditableFocus.Field)
+                FieldsFocused++;
             _ui.RequestFrame();
         };
     }
@@ -47,6 +49,10 @@ public sealed class WebPage : IDisposable
     /// bringing up a keyboard as a field is focused, and typing into it through <see cref="Type(IReadOnlyList{TextEdit})"/>.
     /// </summary>
     public WebEditableFocus EditableFocus { get; private set; } = new WebEditableFocus.None();
+
+    /// <summary>How many times a field has gained focus in the page, counting each though it looks like the last: one more
+    /// than an app last saw is a field newly focused, to bring up a keyboard for.</summary>
+    public int FieldsFocused { get; private set; }
 
     internal string PopupImageId { get; }
 
