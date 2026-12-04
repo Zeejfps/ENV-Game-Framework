@@ -127,17 +127,23 @@ public static partial class UiWidgets
     /// <paramref name="selectAllOnFocus"/> selects its whole text when it gets the focus, by a click or Tab, so
     /// typing replaces it, as a number field does; a click once it has the focus places the caret as usual.
     /// <paramref name="align"/> places text narrower than the field: at its end, say, for a number; text
-    /// wider than the field starts at its start and scrolls with the caret, whatever the alignment.</summary>
+    /// wider than the field starts at its start and scrolls with the caret, whatever the alignment.
+    /// While <see cref="Ui.TextEntry"/> is set and the pad is in use (<see cref="Ui.PadEntersText"/>), the field is a stop
+    /// that takes no keys, and A on it, or <see cref="Ui.AskTextEntry"/>, begins entry through it as
+    /// <paramref name="entryKind"/>, the field drawn as focused and edited by what the entry sends, while focus is on
+    /// whatever the entry shows; it comes back to the field once entry ends. <paramref name="maxLength"/>, when given,
+    /// is the most characters typing, pasting or an entry may leave in it.</summary>
     public static bool TextField(this Ui ui, string id, ref string text, string? placeholder = null, Sizing? width = null, IconGlyph? leadingIcon = null,
         string? hint = null, FieldLook look = FieldLook.Boxed, bool enabled = true, bool clearable = false, bool selectAllOnFocus = false,
-        Align align = Align.Start)
+        Align align = Align.Start, TextEntryKind entryKind = TextEntryKind.SingleLine, int? maxLength = null)
     {
         if (!enabled)
         {
             DisabledField(ui, id, text, placeholder, width, leadingIcon);
             return false;
         }
-        return Field(ui, id, ref text, placeholder, width, leadingIcon, hint, inline: false, look, clearable, selectAllOnFocus, align);
+        return Field(ui, id, ref text, placeholder, width, leadingIcon, hint, inline: false, look, clearable, selectAllOnFocus, align,
+            entryKind: entryKind, maxLength: maxLength);
     }
 
     /// <summary>A boxed field's look, its text in <see cref="UiTheme.TextDisabled"/>, taking no input.</summary>
@@ -191,7 +197,8 @@ public static partial class UiWidgets
     }
 
     private static bool Field(Ui ui, string id, ref string text, string? placeholder, Sizing? width, IconGlyph? leadingIcon, string? hint,
-        bool inline, FieldLook look, bool clearable = false, bool selectAllOnFocus = false, Align align = Align.Start, float? paddingEnd = null)
+        bool inline, FieldLook look, bool clearable = false, bool selectAllOnFocus = false, Align align = Align.Start, float? paddingEnd = null,
+        TextEntryKind entryKind = TextEntryKind.SingleLine, int? maxLength = null)
     {
         var theme = ui.Theme;
         var padding = inline ? theme.InlineEditPaddingX : theme.FieldPaddingX;
@@ -202,9 +209,10 @@ public static partial class UiWidgets
         var state = ui.GetState<TextFieldState>(i.Id);
         Adopt(state, text);
 
-        var focused = ui.TabStop(i.Id, takesText: true);
+        var focused = ui.TabStop(i.Id, takesText: !ui.PadEntersText);
         var (caretBefore, anchorBefore, textBefore) = (state.Caret, state.Anchor, text);
         var hasRect = ui.TryGetRect(i.Id, out var rect);
+        var entry = FollowEntry(ui, i.Id, state, ref text, ref focused, rect, entryKind, maxLength, area: null);
         var lead = leadingIcon != null ? theme.IconSize + theme.GapTight : 0f;
         var hintWidth = hint != null ? ui.MeasureText(hint, theme.FontSizeSmall) + theme.GapTight : 0f;
         var showHint = hint != null && (!hasRect || rect.Width - padding - endPadding - lead - hintWidth >= MinFieldWidth);
@@ -259,27 +267,31 @@ public static partial class UiWidgets
             OpenTextMenu(ui, i.Id, state, ui.CaretAt(text, ui.Input.Pointer.X - textLeft + state.Shift - indent));
         }
         // While the menu shows it takes the keys, so the field edits nothing.
-        var menuShown = TextMenu(ui, i.Id, state, ref text, area: null);
+        var menuShown = TextMenu(ui, i.Id, state, ref text, area: null, maxLength);
         if (menuShown)
             focused = true;
 
-        var submitted = false;
+        var submitted = entry.Submitted;
         if (focused && !menuShown)
         {
             if (!preedit.IsEmpty && state.HasSelection)
                 Replace(state, ref text, state.SelectionStart, state.SelectionEnd, "", EditKind.None);
-            submitted = Edit(ui, state, ref text, area: null);
+            submitted |= Edit(ui, state, ref text, area: null, maxLength);
             focused = ui.HasFocus(i.Id);
         }
         if (!focused)
             preedit = PreeditText.Empty;
         state.HadFocus = focused;
+        if (entry.Entering)
+            ui.UpdateTextEntry(EntryRequest(ui, i.Id, rect, entryKind, text, state, maxLength));
+        // A field being typed into through an entry is drawn as focused, though focus is on what the entry shows.
+        var editing = focused || entry.Entering;
 
         var shown = GetShownText(state, text, preedit);
         var caretX = 0f;
         var anchorX = 0f;
         var lineHeight = ui.LineHeight();
-        if (focused)
+        if (editing)
         {
             caretX = ui.MeasureText(shown, state.Caret + preedit.Caret);
             anchorX = state.HasSelection ? ui.MeasureText(text, state.Anchor) : caretX;
@@ -287,10 +299,10 @@ public static partial class UiWidgets
 
             if (state.Caret != caretBefore || state.Anchor != anchorBefore || !ReferenceEquals(text, textBefore) || i.Pressed)
                 state.BlinkFrom = ui.RealTime;
-            if (hasRect)
+            if (hasRect && focused)
                 ui.SetImeCaret(new UiRect(textLeft + indent + caretX - state.Shift, rect.Y + (rect.Height - lineHeight) / 2, theme.CaretWidth, lineHeight));
         }
-        var shift = (focused ? state.Shift : 0f) - indent;
+        var shift = (editing ? state.Shift : 0f) - indent;
         ui.Semantics(i.Id, SemanticRole.TextField, placeholder, value: text);
 
         using (ui.Row(i.Id, new Box
@@ -299,8 +311,8 @@ public static partial class UiWidgets
             Height = inline ? lineHeight + theme.InlineEditPaddingY * 2 : theme.ControlHeight,
             Padding = new Spacing(padding, 0f, endPadding, 0f),
             Gap = theme.GapTight,
-            Background = FieldBackground(theme, look, focused),
-            BorderColor = FieldBorder(theme, look, focused, i.Hovered),
+            Background = FieldBackground(theme, look, editing),
+            BorderColor = FieldBorder(theme, look, editing, i.Hovered),
             BorderWidth = theme.BorderWidth,
             Radius = inline ? theme.RadiusSmall : theme.CornerRadius,
         }))
@@ -310,7 +322,7 @@ public static partial class UiWidgets
 
             using (ui.Row(new Box { Width = Sizing.Grow(), Height = Sizing.Grow(), Gap = 0f, Clip = true, ScrollX = shift }))
             {
-                if (focused && state.HasSelection)
+                if (editing && state.HasSelection)
                 {
                     var from = MathF.Min(caretX, anchorX) - shift;
                     var to = MathF.Max(caretX, anchorX) - shift;
@@ -325,7 +337,7 @@ public static partial class UiWidgets
                 else if (placeholder != null)
                     ui.Text(placeholder, color: theme.TextMuted);
 
-                if (focused && !state.HasSelection && CaretVisible(ui, state))
+                if (editing && !state.HasSelection && CaretVisible(ui, state))
                 {
                     using (ui.Float(0f, 0.5f, caretX - shift, -lineHeight / 2,
                         new Box { Width = theme.CaretWidth, Height = lineHeight, Background = theme.Text }, z: 1)) { }
@@ -415,92 +427,145 @@ public static partial class UiWidgets
         return phase < CaretBlinkSeconds;
     }
 
+    /// <summary>What a key did to a field.</summary>
+    private enum StrokeEdit
+    {
+        /// <summary>It edited the text or moved the caret, or did nothing.</summary>
+        Edited,
+
+        /// <summary>It submits the text, as Enter does.</summary>
+        Submit,
+
+        /// <summary>It leaves the field, as Escape does.</summary>
+        Leave,
+    }
+
     /// <summary>Applies this frame's keys and typing to <paramref name="text"/>. Returns true when they
     /// submit it. A null <paramref name="area"/> edits one line; otherwise the lines of a text area.</summary>
-    private static bool Edit(Ui ui, TextFieldState state, ref string text, AreaEditing? area)
+    private static bool Edit(Ui ui, TextFieldState state, ref string text, AreaEditing? area, int? maxLength)
     {
         foreach (var stroke in ui.Input.Keys)
         {
-            var shortcut = (stroke.Modifiers & (KeyModifiers.Control | KeyModifiers.Super)) != 0;
-            var byWord = (stroke.Modifiers & (KeyModifiers.Control | KeyModifiers.Alt)) != 0;
-            var extend = (stroke.Modifiers & KeyModifiers.Shift) != 0;
-            var caret = state.Caret;
-            var collapses = !extend && !byWord && state.HasSelection;
-            switch (stroke.Key)
+            switch (EditStroke(ui, state, ref text, stroke, area, maxLength))
             {
-                case KeyboardKey.UpArrow when area != null:
-                    MoveLine(ui, state, text, area.Value, -1, extend);
+                case StrokeEdit.Edited:
                     break;
-                case KeyboardKey.DownArrow when area != null:
-                    MoveLine(ui, state, text, area.Value, 1, extend);
-                    break;
-                case KeyboardKey.Home when area != null && !shortcut:
-                    Move(state, LineStart(ui, text, area.Value, caret), extend);
-                    break;
-                case KeyboardKey.End when area != null && !shortcut:
-                    Move(state, LineEnd(ui, text, area.Value, caret), extend);
-                    break;
-                case KeyboardKey.Enter when area != null && !shortcut && (extend || !area.Value.SubmitOnEnter):
-                    Replace(state, ref text, state.SelectionStart, state.SelectionEnd, "\n", EditKind.None);
-                    break;
-                case KeyboardKey.LeftArrow when collapses:
-                    Move(state, state.SelectionStart, extend);
-                    break;
-                case KeyboardKey.LeftArrow:
-                    Move(state, StepLeft(text, caret, byWord), extend);
-                    break;
-                case KeyboardKey.RightArrow when collapses:
-                    Move(state, state.SelectionEnd, extend);
-                    break;
-                case KeyboardKey.RightArrow:
-                    Move(state, StepRight(text, caret, byWord), extend);
-                    break;
-                case KeyboardKey.Home:
-                    Move(state, 0, extend);
-                    break;
-                case KeyboardKey.End:
-                    Move(state, text.Length, extend);
-                    break;
-                case KeyboardKey.Backspace when state.HasSelection:
-                case KeyboardKey.Delete when state.HasSelection:
-                    Replace(state, ref text, state.SelectionStart, state.SelectionEnd, "", EditKind.None);
-                    break;
-                case KeyboardKey.Backspace when caret > 0:
-                    Replace(state, ref text, StepLeft(text, caret, byWord), caret, "", EditKind.Deleting);
-                    break;
-                case KeyboardKey.Delete when caret < text.Length:
-                    Replace(state, ref text, caret, StepRight(text, caret, byWord), "", EditKind.Deleting);
-                    break;
-                case KeyboardKey.A when shortcut:
-                    state.Select(0, text.Length);
-                    break;
-                case KeyboardKey.C when shortcut && state.HasSelection:
-                    Copy(ui, state, text);
-                    break;
-                case KeyboardKey.X when shortcut && state.HasSelection:
-                    Cut(ui, state, ref text);
-                    break;
-                case KeyboardKey.V when shortcut:
-                    Paste(ui, state, ref text, area);
-                    break;
-                case KeyboardKey.Z when shortcut && extend:
-                case KeyboardKey.Y when shortcut:
-                    Restore(state, ref text, state.Redo, state.Undo);
-                    break;
-                case KeyboardKey.Z when shortcut:
-                    Restore(state, ref text, state.Undo, state.Redo);
-                    break;
-                case KeyboardKey.Enter:
+                case StrokeEdit.Submit:
                     return true;
-                case KeyboardKey.Escape:
+                case StrokeEdit.Leave:
                     ui.ClearFocus();
                     return false;
+                default:
+                    throw new InvalidOperationException("Unknown stroke edit.");
             }
         }
 
         if (ui.Input.Text.Length > 0)
-            Replace(state, ref text, state.SelectionStart, state.SelectionEnd, ui.Input.Text, EditKind.Typing);
+            Insert(state, ref text, ui.Input.Text, EditKind.Typing, maxLength);
         return false;
+    }
+
+    /// <summary>Applies the key <paramref name="stroke"/> to <paramref name="text"/>, as <see cref="Edit"/> does each.</summary>
+    private static StrokeEdit EditStroke(Ui ui, TextFieldState state, ref string text, KeyStroke stroke, AreaEditing? area, int? maxLength)
+    {
+        var shortcut = (stroke.Modifiers & (KeyModifiers.Control | KeyModifiers.Super)) != 0;
+        var byWord = (stroke.Modifiers & (KeyModifiers.Control | KeyModifiers.Alt)) != 0;
+        var extend = (stroke.Modifiers & KeyModifiers.Shift) != 0;
+        var caret = state.Caret;
+        var collapses = !extend && !byWord && state.HasSelection;
+        switch (stroke.Key)
+        {
+            case KeyboardKey.UpArrow when area != null:
+                MoveLine(ui, state, text, area.Value, -1, extend);
+                break;
+            case KeyboardKey.DownArrow when area != null:
+                MoveLine(ui, state, text, area.Value, 1, extend);
+                break;
+            case KeyboardKey.Home when area != null && !shortcut:
+                Move(state, LineStart(ui, text, area.Value, caret), extend);
+                break;
+            case KeyboardKey.End when area != null && !shortcut:
+                Move(state, LineEnd(ui, text, area.Value, caret), extend);
+                break;
+            case KeyboardKey.Enter when area != null && !shortcut && (extend || !area.Value.SubmitOnEnter):
+                Replace(state, ref text, state.SelectionStart, state.SelectionEnd, "\n", EditKind.None);
+                break;
+            case KeyboardKey.LeftArrow when collapses:
+                Move(state, state.SelectionStart, extend);
+                break;
+            case KeyboardKey.LeftArrow:
+                Move(state, StepLeft(text, caret, byWord), extend);
+                break;
+            case KeyboardKey.RightArrow when collapses:
+                Move(state, state.SelectionEnd, extend);
+                break;
+            case KeyboardKey.RightArrow:
+                Move(state, StepRight(text, caret, byWord), extend);
+                break;
+            case KeyboardKey.Home:
+                Move(state, 0, extend);
+                break;
+            case KeyboardKey.End:
+                Move(state, text.Length, extend);
+                break;
+            case KeyboardKey.Backspace when state.HasSelection:
+            case KeyboardKey.Delete when state.HasSelection:
+                Replace(state, ref text, state.SelectionStart, state.SelectionEnd, "", EditKind.None);
+                break;
+            case KeyboardKey.Backspace when caret > 0:
+                Replace(state, ref text, StepLeft(text, caret, byWord), caret, "", EditKind.Deleting);
+                break;
+            case KeyboardKey.Delete when caret < text.Length:
+                Replace(state, ref text, caret, StepRight(text, caret, byWord), "", EditKind.Deleting);
+                break;
+            case KeyboardKey.A when shortcut:
+                state.Select(0, text.Length);
+                break;
+            case KeyboardKey.C when shortcut && state.HasSelection:
+                Copy(ui, state, text);
+                break;
+            case KeyboardKey.X when shortcut && state.HasSelection:
+                Cut(ui, state, ref text);
+                break;
+            case KeyboardKey.V when shortcut:
+                Paste(ui, state, ref text, area, maxLength);
+                break;
+            case KeyboardKey.Z when shortcut && extend:
+            case KeyboardKey.Y when shortcut:
+                Restore(state, ref text, state.Redo, state.Undo);
+                break;
+            case KeyboardKey.Z when shortcut:
+                Restore(state, ref text, state.Undo, state.Redo);
+                break;
+            case KeyboardKey.Enter:
+                return StrokeEdit.Submit;
+            case KeyboardKey.Escape:
+                return StrokeEdit.Leave;
+        }
+        return StrokeEdit.Edited;
+    }
+
+    /// <summary>Puts <paramref name="insert"/> in place of the selection, as much of it as <paramref name="maxLength"/>
+    /// leaves room for.</summary>
+    private static void Insert(TextFieldState state, ref string text, string insert, EditKind kind, int? maxLength)
+    {
+        var fitted = Fit(insert, text, state.SelectionStart, state.SelectionEnd, maxLength);
+        if (fitted.Length == 0 && !state.HasSelection) return;
+        Replace(state, ref text, state.SelectionStart, state.SelectionEnd, fitted, kind);
+    }
+
+    /// <summary>As much of <paramref name="insert"/> as fits in <paramref name="text"/> in place of its characters from
+    /// <paramref name="start"/> to <paramref name="end"/>, within <paramref name="maxLength"/>, never splitting a
+    /// surrogate pair.</summary>
+    private static string Fit(string insert, string text, int start, int end, int? maxLength)
+    {
+        if (maxLength == null) return insert;
+        var room = maxLength.Value - (text.Length - (end - start));
+        if (room <= 0) return "";
+        if (insert.Length <= room) return insert;
+        if (char.IsHighSurrogate(insert[room - 1]))
+            room--;
+        return insert[..room];
     }
 
     private static void Copy(Ui ui, TextFieldState state, string text) => ui.ClipboardText = state.Selection.Of(text);
@@ -513,11 +578,11 @@ public static partial class UiWidgets
 
     /// <summary>Puts the clipboard's text in place of the selection, its line breaks made spaces in a
     /// field of one line.</summary>
-    private static void Paste(Ui ui, TextFieldState state, ref string text, AreaEditing? area)
+    private static void Paste(Ui ui, TextFieldState state, ref string text, AreaEditing? area, int? maxLength)
     {
         var pasted = ui.ClipboardText.ReplaceLineEndings(area != null ? "\n" : " ");
         if (pasted.Length > 0)
-            Replace(state, ref text, state.SelectionStart, state.SelectionEnd, pasted, EditKind.None);
+            Insert(state, ref text, pasted, EditKind.None, maxLength);
     }
 
     /// <summary>Opens the menu of the field <paramref name="fieldId"/>, right-clicked at the text index
@@ -537,7 +602,7 @@ public static partial class UiWidgets
     /// <summary>Records the field's menu: Cut, Copy, Paste and Select All in the app's words, each doing
     /// what its keys do. Returns true while it shows, the frame an item is picked included, and keeps the
     /// field focused meanwhile, as a press on the menu would otherwise take focus away.</summary>
-    private static bool TextMenu(Ui ui, int fieldId, TextFieldState state, ref string text, AreaEditing? area)
+    private static bool TextMenu(Ui ui, int fieldId, TextFieldState state, ref string text, AreaEditing? area, int? maxLength)
     {
         using var menu = ui.ContextMenu(TextMenuId(fieldId));
         if (!menu.IsOpen)
@@ -548,7 +613,7 @@ public static partial class UiWidgets
         if (ui.MenuItem(words.Copy, Shortcut.Command(KeyboardKey.C), enabled: state.HasSelection, id: "copy"))
             Copy(ui, state, text);
         if (ui.MenuItem(words.Paste, Shortcut.Command(KeyboardKey.V), enabled: state.CanPaste, id: "paste"))
-            Paste(ui, state, ref text, area);
+            Paste(ui, state, ref text, area, maxLength);
         ui.MenuSeparator();
         var partly = state.SelectionStart > 0 || state.SelectionEnd < text.Length;
         if (ui.MenuItem(words.SelectAll, Shortcut.Command(KeyboardKey.A), enabled: partly, id: "select-all"))

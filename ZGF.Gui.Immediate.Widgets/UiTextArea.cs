@@ -24,9 +24,11 @@ public static partial class UiWidgets
     /// Up and Down move between lines, keeping the caret's x; Home and End go to the ends of its line,
     /// and with Ctrl/Cmd to the ends of the text. Otherwise editing works as in <see cref="TextField"/>,
     /// except that pasted line breaks are kept. When not <paramref name="enabled"/> it shows
-    /// <paramref name="text"/> greyed out, the same size and scrolled as far, and ignores input but the wheel.</summary>
+    /// <paramref name="text"/> greyed out, the same size and scrolled as far, and ignores input but the wheel. Typed into
+    /// through <see cref="Ui.TextEntry"/> as <see cref="TextField"/> is, as <see cref="TextEntryKind.MultiLine"/>;
+    /// <paramref name="maxLength"/>, when given, is the most characters it may be left with.</summary>
     public static bool TextArea(this Ui ui, string id, ref string text, string? placeholder = null, Sizing? width = null, int minLines = 1,
-        int maxLines = 8, bool submitOnEnter = true, bool enabled = true)
+        int maxLines = 8, bool submitOnEnter = true, bool enabled = true, int? maxLength = null)
     {
         if (!enabled)
         {
@@ -47,10 +49,12 @@ public static partial class UiWidgets
         var state = ui.GetState<TextFieldState>(fieldId);
         Adopt(state, text);
 
-        var focused = ui.TabStop(fieldId, takesText: true);
+        var focused = ui.TabStop(fieldId, takesText: !ui.PadEntersText);
         var (caretBefore, anchorBefore, textBefore) = (state.Caret, state.Anchor, text);
         var hasRect = TryGetLinesRect(ui, scrollId, out var content);
         var area = new AreaEditing(hasRect ? content.Width : float.PositiveInfinity, submitOnEnter);
+        ui.TryGetRect(fieldId, out var fieldRect);
+        var entry = FollowEntry(ui, fieldId, state, ref text, ref focused, fieldRect, TextEntryKind.MultiLine, maxLength, area);
         var lineHeight = ui.LineHeight();
         var preedit = focused ? ui.Input.Composition : PreeditText.Empty;
 
@@ -86,24 +90,28 @@ public static partial class UiWidgets
             OpenTextMenu(ui, fieldId, state, AreaCaretAt(ui, text, area.Width, pointer.X - content.X, pointer.Y - content.Y, lineHeight));
         }
         // While the menu shows it takes the keys, so the area edits nothing.
-        var menuShown = TextMenu(ui, fieldId, state, ref text, area);
+        var menuShown = TextMenu(ui, fieldId, state, ref text, area, maxLength);
         if (menuShown)
             focused = true;
 
-        var submitted = false;
+        var submitted = entry.Submitted;
         if (focused && !menuShown)
         {
             if (!preedit.IsEmpty && state.HasSelection)
                 Replace(state, ref text, state.SelectionStart, state.SelectionEnd, "", EditKind.None);
-            submitted = Edit(ui, state, ref text, area);
+            submitted |= Edit(ui, state, ref text, area, maxLength);
             focused = ui.HasFocus(fieldId);
         }
         if (!focused)
             preedit = PreeditText.Empty;
+        if (entry.Entering)
+            ui.UpdateTextEntry(EntryRequest(ui, fieldId, fieldRect, TextEntryKind.MultiLine, text, state, maxLength));
+        // A field being typed into through an entry is drawn as focused, though focus is on what the entry shows.
+        var editing = focused || entry.Entering;
 
         var shown = GetShownText(state, text, preedit);
         var shownCaret = state.Caret + preedit.Caret;
-        if (focused)
+        if (editing)
         {
             var moved = state.Caret != caretBefore || state.Anchor != anchorBefore || !ReferenceEquals(text, textBefore) || i.Pressed;
             if (moved)
@@ -114,15 +122,16 @@ public static partial class UiWidgets
                 var caretLine = shownLines.LineOf(shownCaret);
                 var caretX = XInLine(ui, shown, shownLines, caretLine, shownCaret);
                 var caretY = caretLine * lineHeight;
-                ui.SetImeCaret(new UiRect(content.X + caretX, content.Y + caretY, theme.CaretWidth, lineHeight));
+                if (focused)
+                    ui.SetImeCaret(new UiRect(content.X + caretX, content.Y + caretY, theme.CaretWidth, lineHeight));
                 if (moved || !preedit.IsEmpty)
                     KeepInView(ui, scrollId, caretY, lineHeight);
             }
         }
 
-        var selected = focused && state.HasSelection;
+        var selected = editing && state.HasSelection;
         var paint = new AreaPaint(ui, shown, selected ? state.SelectionStart : 0, selected ? state.SelectionEnd : 0, shownCaret,
-            focused && !state.HasSelection && CaretVisible(ui, state), preedit, state.Caret);
+            editing && !state.HasSelection && CaretVisible(ui, state), preedit, state.Caret);
 
         ui.Semantics(fieldId, SemanticRole.TextArea, placeholder, value: text);
         // Padded so that one line stands as tall as a TextField.
@@ -133,7 +142,7 @@ public static partial class UiWidgets
             Padding = new Spacing(theme.FieldPaddingX, paddingY),
             Gap = 0f,
             Background = theme.Field,
-            BorderColor = FieldBorder(theme, FieldLook.Boxed, focused, hovered),
+            BorderColor = FieldBorder(theme, FieldLook.Boxed, editing, hovered),
             BorderWidth = theme.BorderWidth,
             Radius = theme.CornerRadius,
         }))

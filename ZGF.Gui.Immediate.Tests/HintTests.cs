@@ -6,7 +6,7 @@ namespace ZGF.Gui.Immediate.Tests;
 
 public sealed class HintTests
 {
-    private static readonly UsualHintLabels Labels = new("Select", "Back", "Options");
+    private static readonly UsualHintLabels Labels = new("Select", "Back", "Options", "Type");
 
     private readonly UiFrames _frames;
     private Action<Ui> _body = static _ => { };

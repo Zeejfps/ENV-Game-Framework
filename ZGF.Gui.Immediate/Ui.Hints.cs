@@ -6,8 +6,9 @@ namespace ZGF.Gui.Immediate;
 public readonly record struct GamepadHint(GamepadButton Button, string Label);
 
 /// <summary>The words for what the built-in widgets do with the buttons they take, in the app's language: activating
-/// what has focus (A), backing out of what is on top (B) and opening the focused item's menu (Menu).</summary>
-public sealed record UsualHintLabels(string Activate, string Cancel, string ContextMenu);
+/// what has focus (A), backing out of what is on top (B), opening the focused item's menu (Menu) and beginning to type
+/// into the focused text field through <see cref="Ui.TextEntry"/> (A).</summary>
+public sealed record UsualHintLabels(string Activate, string Cancel, string ContextMenu, string EnterText);
 
 /// <summary>What a built-in widget does with a button it takes, worded by <see cref="UsualHintLabels"/>.</summary>
 public enum UsualHint
@@ -20,6 +21,9 @@ public enum UsualHint
 
     /// <summary>Menu opens the focused item's menu.</summary>
     ContextMenu,
+
+    /// <summary>A begins typing into the focused text field through <see cref="Ui.TextEntry"/>.</summary>
+    EnterText,
 }
 
 public abstract partial class Ui
@@ -82,6 +86,7 @@ public abstract partial class Ui
             UsualHint.Activate => (GamepadButton.A, labels.Activate),
             UsualHint.Cancel => (GamepadButton.B, labels.Cancel),
             UsualHint.ContextMenu => (GamepadButton.Menu, labels.ContextMenu),
+            UsualHint.EnterText => (GamepadButton.A, labels.EnterText),
             _ => throw new ArgumentOutOfRangeException(nameof(hint), hint, "Not a usual hint."),
         };
         _hintsRecorded.Add(new RecordedHint(button, label, HintKind.Usual, RecordingLayer));

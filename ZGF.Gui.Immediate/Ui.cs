@@ -478,6 +478,7 @@ public abstract partial class Ui
 
     internal void EndFrame()
     {
+        StepTextEntry();
         EndHints();
         KeepPresses();
         Close();
