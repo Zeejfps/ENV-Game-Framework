@@ -70,11 +70,9 @@ public abstract record FileListing
 
     public sealed record Unreadable(string Why) : FileListing;
 
-    /// <summary>The most entries a folder is listed with, the rest left out, so a huge folder never stalls a frame long.</summary>
-    public const int Most = 5000;
-
-    /// <summary>What <paramref name="folder"/> holds: its folders, then the files ending in one of
-    /// <paramref name="extensions"/> (any with none), each by name, hidden ones left out.</summary>
+    /// <summary>What <paramref name="folder"/> holds, every entry of it: its folders, then the files ending in one of
+    /// <paramref name="extensions"/> (any with none), each by name, hidden ones left out. It may take long on a huge folder,
+    /// so a <see cref="FileBrowser"/> reads it off the UI thread.</summary>
     public static FileListing Of(string folder, IReadOnlyList<string> extensions)
     {
         try
@@ -84,8 +82,6 @@ public abstract record FileListing
             var files = new List<FileEntry>();
             foreach (var item in info.EnumerateFileSystemInfos())
             {
-                if (folders.Count + files.Count >= Most)
-                    break;
                 if (item.Name.StartsWith('.') || (item.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0)
                     continue;
                 if (item is DirectoryInfo)
@@ -120,12 +116,13 @@ public abstract record FileListing
 /// <summary>
 /// A file browser the app draws in its own window, for a window that is the only one shown (a Steam Deck's Game Mode), where
 /// the system's file dialogs, windows of their own, cannot be: a modal over everything, its places down the side
-/// (<see cref="FilePlaces"/>: Pictures, Downloads, Documents, the desktop, home and the drives mounted), and the folder open,
+/// (<see cref="FilePlaces"/>: Pictures, Downloads, Documents, the desktop, home and the drives, each of Windows' too), and the folder open,
 /// its folders then its files of the kinds asked for, a row each with a picture where the app gives one
 /// (<c>thumbnailOf</c>, an image id it set) or a mark. Up goes to the folder holding it. The pad, a pointer and a touch work
 /// alike: A or a press opens a folder or picks a file; B goes back to the folder before, and with none, cancels, each hinted.
 /// To save (<see cref="FileBrowserRequest.Save"/>), a field holds the file's name, typed through <see cref="Ui.TextEntry"/>
-/// where it is set, and a file pressed puts its name there; Save asks first before a file is saved over. Hold one per use;
+/// where it is set, and a file pressed puts its name there; Save asks first before a file is saved over. Each folder is read
+/// off the UI thread, every entry of it, a spinner standing in meanwhile. Hold one per use;
 /// <see cref="Render"/> draws it each frame and says once how it ended.
 /// </summary>
 public sealed class FileBrowser
@@ -133,7 +130,8 @@ public sealed class FileBrowser
     private const string Id = "file-browser";
 
     private readonly List<string> _history = new();
-    private FileListing? _listing;
+    private readonly Func<string, IReadOnlyList<string>, FileListing> _read;
+    private Task<FileListing>? _reading;
     private string _name;
     private string? _replacing;
     private bool _focusList = true;
@@ -141,8 +139,11 @@ public sealed class FileBrowser
     /// <param name="request">What it is for.</param>
     /// <param name="places">The places down its side; it opens in the first unless <paramref name="start"/> is given.</param>
     /// <param name="start">The folder to open in, as the one a file was last picked from.</param>
-    public FileBrowser(FileBrowserRequest request, IReadOnlyList<FilePlace> places, string? start = null)
+    /// <param name="read">Reads a folder, off the UI thread: <see cref="FileListing.Of"/> unless a test gives another.</param>
+    public FileBrowser(FileBrowserRequest request, IReadOnlyList<FilePlace> places, string? start = null,
+        Func<string, IReadOnlyList<string>, FileListing>? read = null)
     {
+        _read = read ?? FileListing.Of;
         Request = request;
         Places = places;
         Folder = start ?? (places.Count > 0 ? places[0].Path : Directory.GetCurrentDirectory());
@@ -159,8 +160,23 @@ public sealed class FileBrowser
     /// <summary>The name a file will be saved under, as typed.</summary>
     public string Name => _name;
 
-    /// <summary>What the folder open holds, read once each time it opens.</summary>
-    public FileListing Listing => _listing ??= FileListing.Of(Folder, Request.Extensions);
+    /// <summary>What the folder open holds, read once each time it opens, off the UI thread, every entry of it; null while it
+    /// is still being read.</summary>
+    public FileListing? Listing
+    {
+        get
+        {
+            if (_reading == null)
+            {
+                var folder = Folder;
+                var extensions = Request.Extensions;
+                _reading = Task.Run(() => _read(folder, extensions));
+            }
+            return _reading.IsCompletedSuccessfully ? _reading.Result
+                : _reading.IsFaulted ? new FileListing.Unreadable(_reading.Exception?.GetBaseException().Message ?? "")
+                : null;
+        }
+    }
 
     /// <summary>The folder before, which B goes back to; null at the first.</summary>
     public string? Previous => _history.Count > 0 ? _history[^1] : null;
@@ -196,7 +212,7 @@ public sealed class FileBrowser
     private void Show(string folder)
     {
         Folder = folder;
-        _listing = null;
+        _reading = null;
         _focusList = true;
     }
 
@@ -338,6 +354,12 @@ public sealed class FileBrowser
         var groupId = ui.GetId("entries");
         switch (Listing)
         {
+            case null:
+                // Still being read: a frame comes again soon, as nothing else would ask for one.
+                using (ui.Row(new Box { Width = Sizing.Grow(), Height = Sizing.Fixed(look.RowHeight), AlignX = Align.Center, AlignY = Align.Center }))
+                    ui.Spinner(theme.Surface, look.FontSize * 1.5f, theme.TextMuted);
+                ui.RequestUpdateIn(0.05);
+                return null;
             case FileListing.Unreadable:
                 ui.Text(words.Unreadable, color: theme.TextMuted, size: look.FontSize);
                 _focusList = false;

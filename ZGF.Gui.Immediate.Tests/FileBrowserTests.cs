@@ -29,9 +29,10 @@ public sealed class FileBrowserTests : IDisposable
 
     public void Dispose() => Directory.Delete(_root, recursive: true);
 
-    private void Show(FileBrowserRequest request)
+    private void Show(FileBrowserRequest request, IReadOnlyList<FilePlace>? places = null,
+        Func<string, IReadOnlyList<string>, FileListing>? read = null)
     {
-        _browser = new FileBrowser(request, [new FilePlace(FilePlaceKind.Pictures, _root)]);
+        _browser = new FileBrowser(request, places ?? [new FilePlace(FilePlaceKind.Pictures, _root)], read: read);
         _frames = new UiFrames(new DefaultUiState(), width: 1280f, height: 800f, body: ui =>
         {
             ui.UsualHintLabels = new UsualHintLabels("Select", "Back", "Options", "Type");
@@ -39,6 +40,18 @@ public sealed class FileBrowserTests : IDisposable
                 return;
             _result = _browser.Render(ui, Look, Words);
         }) { FrameTime = 1f / 60f };
+        Read();
+    }
+
+    /// <summary>Frames until the folder open is read, which happens off the UI thread.</summary>
+    private void Read()
+    {
+        for (var i = 0; i < 500 && _browser.Listing == null; i++)
+        {
+            Thread.Sleep(5);
+            _frames.Frame();
+        }
+        Assert.NotNull(_browser.Listing);
         _frames.Frame(3);
     }
 
@@ -84,7 +97,7 @@ public sealed class FileBrowserTests : IDisposable
                 "/run/media/deck" => ["/run/media/deck/SD"],
                 _ => [],
             },
-            new Dictionary<FilePlaceKind, string>());
+            new Dictionary<FilePlaceKind, string>(), () => []);
 
         var places = FilePlaces.Of(facts);
 
@@ -106,9 +119,67 @@ public sealed class FileBrowserTests : IDisposable
         var downloads = Path.Combine(home, "Downloads");
         var facts = new FilePlaceFacts(FileSystemKind.Windows, home, "me", _ => null,
             path => path == home || path == pictures || path == downloads, _ => [],
-            new Dictionary<FilePlaceKind, string> { [FilePlaceKind.Pictures] = pictures });
+            new Dictionary<FilePlaceKind, string> { [FilePlaceKind.Pictures] = pictures }, () => [(@"C:\", "C:"), (@"D:\", "Data (D:)")]);
 
-        Assert.Equal([pictures, downloads, home], FilePlaces.Of(facts).Select(place => place.Path));
+        Assert.Equal([pictures, downloads, home, @"C:\", @"D:\"], FilePlaces.Of(facts).Select(place => place.Path));
+        Assert.Equal(new FilePlace(FilePlaceKind.Drive, @"D:\", "Data (D:)"), FilePlaces.Of(facts)[^1]);
+    }
+
+    [Fact]
+    public void A_second_drive_is_a_place_pressing_it_opens_its_root()
+    {
+        var second = Path.Combine(_root, "Holidays");
+        Show(Pictures, [new FilePlace(FilePlaceKind.Pictures, _root), new FilePlace(FilePlaceKind.Drive, second, "Data (D:)")]);
+
+        _frames.ClickOn(Selector.OfRole(SemanticRole.Button, "Data (D:)")).Frame(2);
+        Read();
+
+        Assert.Equal(second, _browser.Folder);
+        Assert.True(_frames.Drew("beach.png"));
+    }
+
+    [Fact]
+    public void Every_entry_of_a_folder_past_five_thousand_is_listed()
+    {
+        var big = Path.Combine(_root, "Big");
+        Directory.CreateDirectory(big);
+        for (var i = 0; i < 5001; i++)
+            File.WriteAllBytes(Path.Combine(big, $"shot {i}.png"), []);
+
+        var listed = Assert.IsType<FileListing.Listed>(FileListing.Of(big, [".png"]));
+
+        Assert.Equal(5001, listed.Entries.Count);
+        Assert.Equal("shot 5000.png", listed.Entries[^1].Name);
+    }
+
+    [Fact]
+    public void A_folder_is_read_off_the_UI_thread_frames_going_on_meanwhile()
+    {
+        var many = Path.Combine(_root, "Many");
+        Directory.CreateDirectory(many);
+        for (var i = 0; i < 3000; i++)
+            File.WriteAllBytes(Path.Combine(many, $"log {i}.txt"), []);
+        File.WriteAllBytes(Path.Combine(many, "the one.png"), []);
+        using var gate = new ManualResetEventSlim();
+        var readOn = 0;
+        _browser = new FileBrowser(Pictures, [new FilePlace(FilePlaceKind.Pictures, many)], read: (folder, kinds) =>
+        {
+            readOn = Environment.CurrentManagedThreadId;
+            gate.Wait();
+            return FileListing.Of(folder, kinds);
+        });
+        _frames = new UiFrames(new DefaultUiState(), width: 1280f, height: 800f, body: ui => _result ??= _browser.Render(ui, Look, Words))
+            { FrameTime = 1f / 60f };
+
+        _frames.Frame(3);
+        Assert.Null(_browser.Listing);
+        Assert.NotEqual(Environment.CurrentManagedThreadId, readOn);
+
+        gate.Set();
+        Read();
+        var listed = Assert.IsType<FileListing.Listed>(_browser.Listing);
+        Assert.Equal(["the one.png"], listed.Entries.Select(entry => entry.Name));
+        Assert.True(_frames.Drew("the one.png"));
     }
 
     [Fact]

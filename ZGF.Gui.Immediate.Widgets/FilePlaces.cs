@@ -28,7 +28,8 @@ public enum FileSystemKind
 /// <summary>
 /// What a machine says about where the user's folders are, read by <see cref="FilePlaces.Of"/>: its system, the user's home
 /// and name, and ways to read a text file, to tell whether a folder is there and to list a folder's folders, each of which
-/// may fail by answering nothing. <see cref="Known"/> holds the folders the system names itself (Windows' known folders).
+/// may fail by answering nothing. <see cref="Known"/> holds the folders the system names itself (Windows' known folders), and
+/// <see cref="Drives"/> the drives it has ready, each its root and the name it is shown by (Windows' drive letters).
 /// </summary>
 public sealed record FilePlaceFacts(
     FileSystemKind System,
@@ -37,7 +38,8 @@ public sealed record FilePlaceFacts(
     Func<string, string?> ReadText,
     Func<string, bool> FolderExists,
     Func<string, IReadOnlyList<string>> FoldersIn,
-    IReadOnlyDictionary<FilePlaceKind, string> Known);
+    IReadOnlyDictionary<FilePlaceKind, string> Known,
+    Func<IReadOnlyList<(string Root, string Name)>> Drives);
 
 /// <summary>
 /// The places a file browser starts from on this machine, Pictures first, as a picture is what is picked most: Pictures,
@@ -61,8 +63,46 @@ public static class FilePlaces
             Know(known, FilePlaceKind.Desktop, Environment.SpecialFolder.DesktopDirectory);
         }
         var facts = new FilePlaceFacts(system, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Environment.UserName,
-            ReadText, Directory.Exists, FoldersIn, known);
+            ReadText, Directory.Exists, FoldersIn, known, ReadyDrives);
         return Of(facts);
+    }
+
+    /// <summary>The drives ready on this machine, each by its label and letter, "Data (D:)", or its letter alone; one that cannot
+    /// be read, as a card reader with no card, is left out alone.</summary>
+    private static IReadOnlyList<(string Root, string Name)> ReadyDrives()
+    {
+        DriveInfo[] drives;
+        try
+        {
+            drives = DriveInfo.GetDrives();
+        }
+        catch (IOException)
+        {
+            return [];
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return [];
+        }
+        var ready = new List<(string Root, string Name)>();
+        foreach (var drive in drives)
+        {
+            try
+            {
+                if (!drive.IsReady)
+                    continue;
+                var letter = drive.Name.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                var label = drive.VolumeLabel;
+                ready.Add((drive.RootDirectory.FullName, label.Length > 0 ? $"{label} ({letter})" : letter));
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+        return ready;
     }
 
     private static void Know(Dictionary<FilePlaceKind, string> known, FilePlaceKind kind, Environment.SpecialFolder folder)
@@ -137,6 +177,9 @@ public static class FilePlaces
         switch (facts.System)
         {
             case FileSystemKind.Windows:
+                // Every drive, as a picture may be on any and Up stops at a drive's root.
+                foreach (var (root, name) in facts.Drives())
+                    yield return new FilePlace(FilePlaceKind.Drive, root, name);
                 yield break;
             case FileSystemKind.MacOs:
                 foreach (var volume in facts.FoldersIn("/Volumes"))
