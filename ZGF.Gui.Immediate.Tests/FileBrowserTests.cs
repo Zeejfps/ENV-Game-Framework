@@ -139,6 +139,17 @@ public sealed class FileBrowserTests : IDisposable
     }
 
     [Fact]
+    public void A_folder_is_in_the_place_holding_it_most_closely()
+    {
+        var holidays = Path.Combine(_root, "Holidays");
+        var browser = new FileBrowser(Pictures, [new FilePlace(FilePlaceKind.Home, _root), new FilePlace(FilePlaceKind.Pictures, holidays)]);
+
+        Assert.Equal(FilePlaceKind.Pictures, browser.PlaceOf(Path.Combine(holidays, "June"))?.Kind);
+        Assert.Equal(FilePlaceKind.Home, browser.PlaceOf(_root)?.Kind);
+        Assert.Null(browser.PlaceOf(Path.GetTempPath()));
+    }
+
+    [Fact]
     public void Up_opens_the_folder_holding_the_one_open()
     {
         Show(Pictures);

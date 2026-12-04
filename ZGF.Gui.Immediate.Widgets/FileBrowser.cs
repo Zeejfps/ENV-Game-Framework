@@ -269,10 +269,10 @@ public sealed class FileBrowser
     {
         using var places = ui.Column(new Box { Width = Sizing.Fixed(look.PlacesWidth), Gap = look.Gap / 4f });
         using var group = ui.FocusGroup("places");
+        var current = PlaceOf(Folder);
         foreach (var place in Places)
         {
-            var at = Folder == place.Path || Folder.StartsWith(place.Path.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar,
-                StringComparison.Ordinal);
+            var at = place == current;
             using (ui.Id(place.Path))
             {
                 if (Row(ui, "place", PlaceName(place, words), null, place.Kind == FilePlaceKind.Drive ? Drive : FolderGlyph, null, at, look))
@@ -280,6 +280,13 @@ public sealed class FileBrowser
             }
         }
     }
+
+    /// <summary>The place <paramref name="folder"/> is in: the one holding it most closely, as Pictures under home is Pictures
+    /// rather than home; null for a folder in none.</summary>
+    public FilePlace? PlaceOf(string folder) => Places
+        .Where(place => folder == place.Path
+            || folder.StartsWith(place.Path.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+        .MaxBy(place => place.Path.Length);
 
     private static string PlaceName(FilePlace place, FileBrowserWords words) => place.Kind switch
     {
