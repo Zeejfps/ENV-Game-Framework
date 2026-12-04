@@ -289,6 +289,9 @@ public static partial class UiWidgets
             ui.UpdateTextEntry(EntryRequest(ui, i.Id, rect, entryKind, text, state, maxLength));
         // A field being typed into through an entry is drawn as focused, though focus is on what the entry shows.
         var editing = focused || entry.Entering;
+        // Typed into through an entry, as a built-in keyboard, whose focused key holds the focus ring: the field shows it is the
+        // one being edited by its border in the accent, at the ring's width, and its caret, never a second ring.
+        var typedThrough = entry.Entering && !focused;
 
         var shown = GetShownText(state, text, preedit);
         var caretX = 0f;
@@ -315,12 +318,12 @@ public static partial class UiWidgets
             Padding = new Spacing(padding, 0f, endPadding, 0f),
             Gap = theme.GapTight,
             Background = FieldBackground(theme, look, editing),
-            BorderColor = FieldBorder(theme, look, editing, i.Hovered),
-            BorderWidth = theme.BorderWidth,
+            BorderColor = typedThrough ? theme.Accent : FieldBorder(theme, look, editing, i.Hovered),
+            BorderWidth = typedThrough ? MathF.Max(theme.BorderWidth, theme.FocusRingWidth) : theme.BorderWidth,
             Radius = inline ? theme.RadiusSmall : theme.CornerRadius,
         }))
         {
-            if (editing && theme.FocusRingGap > 0f)
+            if (editing && !typedThrough && theme.FocusRingGap > 0f)
                 FocusRing(ui, inline ? theme.RadiusSmall : theme.CornerRadius);
             if (leadingIcon != null)
                 ui.Glyph(leadingIcon.Value, theme.TextMuted, theme.IconSize, new Box { Width = theme.IconSize });
