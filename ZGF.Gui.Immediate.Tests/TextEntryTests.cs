@@ -21,6 +21,7 @@ public sealed class TextEntryTests
     private float _fieldTop = 20f;
     private int _submits;
     private int _ask;
+    private bool _wantedTextAtStart;
 
     public TextEntryTests()
     {
@@ -29,6 +30,7 @@ public sealed class TextEntryTests
         {
             ui.UsualHintLabels = new UsualHintLabels("Select", "Back", "Options", "Type");
             ui.TextEntry = _entry;
+            _wantedTextAtStart = ui.WantsTextInput;
             ui.TextLanguage = _language;
             if (_ask > 0)
             {
@@ -83,14 +85,108 @@ public sealed class TextEntryTests
     }
 
     [Fact]
-    public void A_click_on_the_field_takes_focus_for_the_hardware_keyboard_as_without_an_entry()
+    public void A_click_or_touch_on_the_field_opens_the_keyboard_and_a_hardware_keyboard_still_types_into_it()
     {
+        _frames.ClickOn("field").Frame();
+        Assert.True(Entering);
+
+        _frames.Type("hi").Frame(2);
+        Assert.Equal("hi", _text);
+    }
+
+    [Fact]
+    public void Without_an_entry_a_click_takes_focus_for_the_hardware_keyboard()
+    {
+        _entry = null;
+        _frames.Frame();
         _frames.ClickOn("field").Frame();
         _frames.Type("hi").Frame();
 
         Assert.False(Entering);
         Assert.Equal("hi", _text);
         Assert.True(_frames.WantsTextInput);
+    }
+
+    [Fact]
+    public void A_field_focused_by_the_pointer_takes_no_keys_from_the_frame_the_pad_is_used_before_it_is_drawn()
+    {
+        _frames.ClickOn("field").Frame();
+        _frames.Click(1200f, 30f).Frame(2);
+        Assert.False(Entering);
+        Assert.True(FieldHasFocus());
+        Assert.True(_frames.WantsTextInput);
+
+        _frames.PressGamepad(GamepadButton.Y).Frame();
+
+        Assert.False(_wantedTextAtStart);
+        Assert.False(_frames.WantsTextInput);
+    }
+
+    [Fact]
+    public void It_keeps_inside_its_side_insets()
+    {
+        _keyboard.Look = _keyboard.Look with { SideInset = 200f, MaxWidth = 5000f };
+        Open();
+
+        Assert.True(_frames.RectOf(ui => BuiltInKeyboard.KeyId(ui, 0, 0)).X >= 200f);
+        Assert.True(_frames.RectOf(ui => BuiltInKeyboard.KeyId(ui, 0, 10)).Right <= 1080f);
+    }
+
+    [Fact]
+    public void An_inline_edit_typed_into_through_the_keyboard_stays_editing_and_commits_what_it_sent()
+    {
+        var text = "old";
+        var begin = true;
+        var result = InlineEditResult.Editing;
+        var frames = new UiFrames(new DefaultUiState(), width: 1280f, height: 800f, body: ui =>
+        {
+            ui.TextEntry = _keyboard;
+            using (ui.Column(new Box { Padding = new Spacing(20f) }))
+            {
+                if (result == InlineEditResult.Editing)
+                    result = ui.InlineEdit("rename", ref text, begin, width: 300f);
+            }
+            begin = false;
+        });
+        frames.Frame(2);
+        frames.TapGamepad(GamepadButton.A).Frame(2);
+        Assert.True(frames.Frame(ui => ui.IsEnteringText));
+
+        frames.ClickOn(Selector.OfRole(SemanticRole.Button, "n")).Frame(2);
+        Assert.Equal(InlineEditResult.Editing, result);
+        frames.ClickOn(Selector.OfRole(SemanticRole.Button, "e")).Frame(2);
+        frames.TapGamepad(GamepadButton.Menu).Frame(2);
+
+        Assert.Equal(InlineEditResult.Committed, result);
+        Assert.Equal("ne", text);
+    }
+
+    [Fact]
+    public void A_line_break_is_held_to_the_limit_from_the_keyboard_and_a_hardware_one()
+    {
+        var text = "abc";
+        ITextEntry? entry = null;
+        var frames = new UiFrames(new DefaultUiState(), width: 1280f, height: 800f, body: ui =>
+        {
+            ui.TextEntry = entry;
+            using (ui.Column(new Box { Padding = new Spacing(20f) }))
+                ui.TextArea("area", ref text, width: 300f, submitOnEnter: false, maxLength: 3);
+        });
+        frames.Frame();
+        frames.ClickOn("area").Frame();
+        frames.Key(KeyboardKey.End).Frame();
+        frames.Key(KeyboardKey.Enter, KeyModifiers.Shift).Frame();
+        frames.Key(KeyboardKey.Enter).Frame();
+        Assert.Equal("abc", text);
+
+        entry = _keyboard;
+        // Long enough after the first click not to make a double click, which would select the text.
+        frames.Wait(1);
+        frames.ClickOn("area").Frame(2);
+        Assert.True(frames.Frame(ui => ui.IsEnteringText));
+        frames.ClickOn(Selector.OfRole(SemanticRole.Button, "Enter")).Frame(2);
+
+        Assert.Equal("abc", text);
     }
 
     [Fact]

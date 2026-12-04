@@ -49,12 +49,12 @@ public static partial class UiWidgets
         var state = ui.GetState<TextFieldState>(fieldId);
         Adopt(state, text);
 
-        var focused = ui.TabStop(fieldId, takesText: !ui.PadEntersText);
+        var focused = ui.TabStop(fieldId, takesText: true, padEnters: true);
         var (caretBefore, anchorBefore, textBefore) = (state.Caret, state.Anchor, text);
         var hasRect = TryGetLinesRect(ui, scrollId, out var content);
         var area = new AreaEditing(hasRect ? content.Width : float.PositiveInfinity, submitOnEnter);
         ui.TryGetRect(fieldId, out var fieldRect);
-        var entry = FollowEntry(ui, fieldId, state, ref text, ref focused, fieldRect, TextEntryKind.MultiLine, maxLength, area);
+        var entry = FollowEntry(ui, fieldId, state, ref text, ref focused, i.Pressed, fieldRect, TextEntryKind.MultiLine, maxLength, area);
         var lineHeight = ui.LineHeight();
         var preedit = focused ? ui.Input.Composition : PreeditText.Empty;
 
@@ -74,9 +74,9 @@ public static partial class UiWidgets
             if (i.Held && ui.TryGetRect(scrollId, out var view) && (pointer.Y < view.Y || pointer.Y > view.Bottom))
                 ui.RequestAnimationFrame();
         }
-        if (i.Pressed)
+        if (i.Pressed && !entry.Entering)
         {
-            ui.Focus(fieldId);
+            ui.Focus(fieldId, padEnters: true);
             focused = true;
         }
         if (hasRect && (field.ClickedWith(PointerButton.Right) || lines.ClickedWith(PointerButton.Right)))

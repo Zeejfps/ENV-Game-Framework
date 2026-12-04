@@ -62,7 +62,7 @@ public abstract partial class Ui
     private int _focused;
     private bool _focusSeen;
     private bool _focusClaimed;
-    private bool _focusTakesText;
+    private FocusText _focusText;
     private bool _focusVisible;
     private readonly List<TabStopEntry> _tabStops = new();
     private readonly int[] _pressTargets = new int[UiInput.ButtonCount];
@@ -116,7 +116,8 @@ public abstract partial class Ui
 
     /// <summary>True while a widget that takes text holds keyboard focus; app shortcuts should
     /// stand down.</summary>
-    public bool WantsTextInput => _focused != 0 && _focusTakesText;
+    public bool WantsTextInput => _focused != 0
+        && (_focusText == FocusText.Keys || (_focusText == FocusText.KeysUnlessPadEnters && !PadEntersText));
 
     /// <summary>True while focus was last moved by the keyboard or a gamepad — Tab, a shortcut, a button — rather
     /// than a press, so the widget holding it should draw <see cref="UiTheme.FocusRing"/>.</summary>
@@ -705,11 +706,12 @@ public abstract partial class Ui
 
     /// <summary>Gives <paramref name="id"/> keyboard focus. A widget that only navigates with keys
     /// (a list, a tree) passes <paramref name="takesText"/> false, so app shortcuts keep working
-    /// and the window is not asked for text input.</summary>
-    public void Focus(int id, bool takesText = true)
+    /// and the window is not asked for text input. A text field passes <paramref name="padEnters"/>, so it takes no
+    /// keys while <see cref="PadEntersText"/>, being then a stop that opens entry.</summary>
+    public void Focus(int id, bool takesText = true, bool padEnters = false)
     {
         _focused = id;
-        _focusTakesText = takesText;
+        _focusText = TextOf(takesText, padEnters);
         _focusClaimed = true;
         _focusSeen = true;
         _focusVisible = !_input.WasPressed(PointerButton.Left) && !_input.WasPressed(PointerButton.Right) && !_input.WasPressed(PointerButton.Middle);
@@ -743,11 +745,11 @@ public abstract partial class Ui
     /// (or left stick) to the nearest stop that way, by where each was laid out this frame; a widget that
     /// wants Tab or a direction for itself takes the key or the stroke first. A stop is in the
     /// <see cref="FocusGroup(int)"/> it is recorded in, and focus moved to it scrolls every scroll it is
-    /// recorded in to show it. <paramref name="takesText"/> is as for <see cref="Focus"/>.</summary>
-    public bool TabStop(int id, bool takesText = false)
+    /// recorded in to show it. <paramref name="takesText"/> and <paramref name="padEnters"/> are as for <see cref="Focus"/>.</summary>
+    public bool TabStop(int id, bool takesText = false, bool padEnters = false)
     {
         if (_block == InputBlock.None)
-            _tabStops.Add(new TabStopEntry(id, takesText, _open.Peek(), _focusGroups.Count > 0 ? _focusGroups.Peek() : 0));
+            _tabStops.Add(new TabStopEntry(id, TextOf(takesText, padEnters), _open.Peek(), _focusGroups.Count > 0 ? _focusGroups.Peek() : 0));
         return HasFocus(id);
     }
 

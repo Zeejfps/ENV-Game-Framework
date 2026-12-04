@@ -12,10 +12,13 @@ public static partial class UiWidgets
     /// The text field <paramref name="fieldId"/>'s part in entry through <see cref="Ui.TextEntry"/>, before it takes keys
     /// of its own: applies what the entry under way into it sent, as a hardware keyboard's keys and text would be, or how
     /// it ended; and begins entry when the app asked (<see cref="Ui.AskTextEntry"/>) or the pad's A pressed it focused,
-    /// focusing it first, so focus comes back to it once entry ends. Asked with no entry to begin, it takes focus for the
-    /// keyboard instead. A focused field the pad's A would open says so (<see cref="UsualHint.EnterText"/>).
+    /// focusing it first, so focus comes back to it once entry ends. A press of the pointer on it, <paramref name="pressed"/>,
+    /// begins entry too while there is a <see cref="Ui.TextEntry"/>, as a touch on a handheld's screen arrives as one and
+    /// it may have no keyboard; a hardware keyboard still types into the field meanwhile, through the entry. Asked with no
+    /// entry to begin, it takes focus for the keyboard instead. A focused field the pad's A would open says so
+    /// (<see cref="UsualHint.EnterText"/>).
     /// </summary>
-    private static FieldEntry FollowEntry(Ui ui, int fieldId, TextFieldState state, ref string text, ref bool focused, UiRect rect,
+    private static FieldEntry FollowEntry(Ui ui, int fieldId, TextFieldState state, ref string text, ref bool focused, bool pressed, UiRect rect,
         TextEntryKind kind, int? maxLength, AreaEditing? area)
     {
         var submitted = false;
@@ -49,10 +52,11 @@ public static partial class UiWidgets
         var padOpens = !entering && focused && ui.PadEntersText;
         if (padOpens)
             ui.Hint(UsualHint.EnterText);
-        if (!entering && (asked || (padOpens && ui.Input.TakeGamepad(GamepadButton.A))))
+        if (!entering && (asked || (padOpens && ui.Input.TakeGamepad(GamepadButton.A)) || (pressed && ui.TextEntry != null)))
         {
             var begins = ui.BeginTextEntry(EntryRequest(ui, fieldId, rect, kind, text, state, maxLength));
-            ui.Focus(fieldId, takesText: !begins);
+            // Entry it could not begin leaves the field taking keys, as with none.
+            ui.Focus(fieldId, padEnters: begins);
             focused = !begins;
             entering = begins;
         }

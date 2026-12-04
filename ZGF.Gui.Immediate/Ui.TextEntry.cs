@@ -31,8 +31,9 @@ public abstract partial class Ui
     /// <summary>
     /// How text is typed without a keyboard, as with a gamepad, or null for a hardware keyboard alone, the default. Kept
     /// across frames: set it where the pad is how the app is used, as a layout made for one. While set, the framework's
-    /// text fields begin entry through it when activated with the pad's A, or asked by <see cref="AskTextEntry"/>; with a
-    /// pointer or keyboard they behave as they do without it. Setting another ends an entry under way.
+    /// text fields begin entry through it when activated with the pad's A, pressed with the pointer, as a touch on a
+    /// handheld's screen arrives, or asked by <see cref="AskTextEntry"/>; while the pad is not in use a focused field takes
+    /// a hardware keyboard's keys as it does without one. Setting another ends an entry under way.
     /// </summary>
     public ITextEntry? TextEntry
     {
@@ -56,6 +57,10 @@ public abstract partial class Ui
 
     /// <summary>Whether text is being entered through <see cref="TextEntry"/> now, into any field.</summary>
     public bool IsEnteringText => _entry != null && _entry.Ended == null;
+
+    /// <summary>Whether the field with <paramref name="fieldId"/> is being typed into through <see cref="TextEntry"/>, or its
+    /// entry ended with something it has yet to take, so it is still being edited, though focus is elsewhere.</summary>
+    public bool HoldsTextEntry(int fieldId) => _entry != null && _entry.Request.Field == fieldId;
 
     /// <summary>Asks the field with <paramref name="fieldId"/> to begin entry when it is next drawn, this frame or the next,
     /// as a flow that needs text does (a button opening a search, say): through <see cref="TextEntry"/> when there is

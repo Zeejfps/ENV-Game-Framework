@@ -17,7 +17,7 @@ public abstract partial class Ui
     /// covers the rest.</summary>
     private readonly record struct LayerEntry(int Id, bool Modal, bool Inset = false);
 
-    private readonly record struct SavedFocus(int Layer, int Focused, bool TakesText);
+    private readonly record struct SavedFocus(int Layer, int Focused, FocusText Text);
 
     private List<LayerEntry> _layers = new();
     private List<LayerEntry> _previousLayers = new();
@@ -103,7 +103,7 @@ public abstract partial class Ui
         var rank = IndexOfLayer(_previousLayers, id);
         if (rank < 0)
         {
-            _savedFocus.Add(new SavedFocus(id, _focused, _focusTakesText));
+            _savedFocus.Add(new SavedFocus(id, _focused, _focusText));
             _focused = 0;
             rank = int.MaxValue;
         }
@@ -155,7 +155,7 @@ public abstract partial class Ui
             _savedFocus.RemoveAt(i);
             if (_focusClaimed) continue;
             _focused = saved.Focused;
-            _focusTakesText = saved.TakesText;
+            _focusText = saved.Text;
         }
     }
 

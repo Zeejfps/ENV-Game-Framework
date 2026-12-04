@@ -26,8 +26,10 @@ public sealed record KeyboardWords(
 /// <summary>How large a <see cref="BuiltInKeyboard"/> is drawn, in points: each key <see cref="KeyHeight"/> tall with
 /// its label at <see cref="FontSize"/>, <see cref="Gap"/> between keys, <see cref="Padding"/> round them, and at most
 /// <see cref="MaxWidth"/> wide, centered along the window's bottom, <see cref="BottomInset"/> above it, leaving that room
-/// in sight, as for a footer of the pad's prompts.</summary>
-public sealed record KeyboardLook(float KeyHeight, float FontSize, float Gap, float Padding, float MaxWidth, float BottomInset = 0f);
+/// in sight, as for a footer of the pad's prompts, and at least <see cref="SideInset"/> from either side, as inside a
+/// TV's safe area.</summary>
+public sealed record KeyboardLook(float KeyHeight, float FontSize, float Gap, float Padding, float MaxWidth, float BottomInset = 0f,
+    float SideInset = 0f);
 
 /// <summary>
 /// An on-screen keyboard the app draws, for typing with a gamepad alone: an <see cref="ITextEntry"/> that edits in place,
@@ -95,7 +97,7 @@ public sealed class BuiltInKeyboard(KeyboardWords words, KeyboardLook look) : IT
         var rows = layout.Rows(_layer);
         var theme = ui.Theme;
         var look = Look;
-        var width = MathF.Max(0f, MathF.Min(ui.Width, look.MaxWidth));
+        var width = MathF.Max(0f, MathF.Min(ui.Width - look.SideInset * 2f, look.MaxWidth));
         var unit = (width - look.Padding * 2f - look.Gap * (KeyboardLayout.RowUnits - 1)) / KeyboardLayout.RowUnits;
         var panelHeight = rows.Count * look.KeyHeight + (rows.Count - 1) * look.Gap + look.Padding * 2f;
         var field = request.FieldRect;
@@ -107,7 +109,7 @@ public sealed class BuiltInKeyboard(KeyboardWords words, KeyboardLook look) : IT
             {
                 AlignX = Align.Center,
                 AlignY = Align.End,
-                Padding = new Spacing(0f, 0f, 0f, look.BottomInset),
+                Padding = new Spacing(look.SideInset, 0f, look.SideInset, look.BottomInset),
             }))
             {
                 // The modal's own element is what a press outside the keys lands on.

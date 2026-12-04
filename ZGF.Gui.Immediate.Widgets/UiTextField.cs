@@ -129,7 +129,8 @@ public static partial class UiWidgets
     /// <paramref name="align"/> places text narrower than the field: at its end, say, for a number; text
     /// wider than the field starts at its start and scrolls with the caret, whatever the alignment.
     /// While <see cref="Ui.TextEntry"/> is set and the pad is in use (<see cref="Ui.PadEntersText"/>), the field is a stop
-    /// that takes no keys, and A on it, or <see cref="Ui.AskTextEntry"/>, begins entry through it as
+    /// that takes no keys, and A on it, a press of the pointer on it while it is set (a touch arrives as one), or
+    /// <see cref="Ui.AskTextEntry"/>, begins entry through it as
     /// <paramref name="entryKind"/>, the field drawn as focused and edited by what the entry sends, while focus is on
     /// whatever the entry shows; it comes back to the field once entry ends. <paramref name="maxLength"/>, when given,
     /// is the most characters typing, pasting or an entry may leave in it.</summary>
@@ -185,9 +186,10 @@ public static partial class UiWidgets
             state.Redo.Clear();
             state.Shift = 0f;
             state.Select(0, text.Length);
-            ui.Focus(fieldId);
+            ui.Focus(fieldId, padEnters: true);
         }
-        else if (!ui.HasFocus(fieldId))
+        // While an entry types into it, focus is on what the entry shows; the field takes what it sent once it ends.
+        else if (!ui.HasFocus(fieldId) && !ui.HoldsTextEntry(fieldId))
         {
             return InlineEditResult.Committed;
         }
@@ -209,10 +211,10 @@ public static partial class UiWidgets
         var state = ui.GetState<TextFieldState>(i.Id);
         Adopt(state, text);
 
-        var focused = ui.TabStop(i.Id, takesText: !ui.PadEntersText);
+        var focused = ui.TabStop(i.Id, takesText: true, padEnters: true);
         var (caretBefore, anchorBefore, textBefore) = (state.Caret, state.Anchor, text);
         var hasRect = ui.TryGetRect(i.Id, out var rect);
-        var entry = FollowEntry(ui, i.Id, state, ref text, ref focused, rect, entryKind, maxLength, area: null);
+        var entry = FollowEntry(ui, i.Id, state, ref text, ref focused, i.Pressed, rect, entryKind, maxLength, area: null);
         var lead = leadingIcon != null ? theme.IconSize + theme.GapTight : 0f;
         var hintWidth = hint != null ? ui.MeasureText(hint, theme.FontSizeSmall) + theme.GapTight : 0f;
         var showHint = hint != null && (!hasRect || rect.Width - padding - endPadding - lead - hintWidth >= MinFieldWidth);
@@ -249,9 +251,9 @@ public static partial class UiWidgets
             SelectWithPointer(ui, i, state.Selection, text, at, focused && IsShiftHeld(ui), textLeft, textLeft + innerWidth);
             state.LastEdit = EditKind.None;
         }
-        if (i.Pressed)
+        if (i.Pressed && !entry.Entering)
         {
-            ui.Focus(i.Id);
+            ui.Focus(i.Id, padEnters: true);
             focused = true;
         }
         if (gainsFocus && focused)
@@ -350,7 +352,7 @@ public static partial class UiWidgets
             if (clear && ui.CloseButton(ClearButtonId(i.Id), tabStop: false))
             {
                 text = "";
-                ui.Focus(i.Id);
+                ui.Focus(i.Id, padEnters: true);
             }
         }
         return submitted;
@@ -488,7 +490,7 @@ public static partial class UiWidgets
                 Move(state, LineEnd(ui, text, area.Value, caret), extend);
                 break;
             case KeyboardKey.Enter when area != null && !shortcut && (extend || !area.Value.SubmitOnEnter):
-                Replace(state, ref text, state.SelectionStart, state.SelectionEnd, "\n", EditKind.None);
+                Insert(state, ref text, "\n", EditKind.None, maxLength);
                 break;
             case KeyboardKey.LeftArrow when collapses:
                 Move(state, state.SelectionStart, extend);

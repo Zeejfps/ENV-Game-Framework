@@ -19,7 +19,23 @@ public abstract partial class Ui
 
     /// <summary>A stop recorded this frame: its id, whether it takes text, the element open when it was recorded,
     /// whose ancestors are what clip and scroll it, and the innermost <see cref="FocusGroup(int)"/> it is in, or 0.</summary>
-    private readonly record struct TabStopEntry(int Id, bool TakesText, int Element, int Group);
+    private readonly record struct TabStopEntry(int Id, FocusText Text, int Element, int Group);
+
+    /// <summary>Whether what holds focus takes the keyboard's keys and text.</summary>
+    private enum FocusText : byte
+    {
+        None,
+
+        /// <summary>It takes them, so app shortcuts stand down.</summary>
+        Keys,
+
+        /// <summary>A text field: it takes them except while <see cref="PadEntersText"/>, when it is a stop that opens
+        /// entry, so shortcuts read from the pad, with what was used last, at once, before the field is drawn.</summary>
+        KeysUnlessPadEnters,
+    }
+
+    private static FocusText TextOf(bool takesText, bool padEnters) =>
+        !takesText ? FocusText.None : padEnters ? FocusText.KeysUnlessPadEnters : FocusText.Keys;
 
     /// <summary>The stop last focused in a <see cref="FocusGroup(int)"/>, 0 for none yet, and the frame the group
     /// was last recorded in, for dropping it once unused.</summary>
@@ -363,7 +379,7 @@ public abstract partial class Ui
     {
         var stop = _tabStops[index];
         _focused = stop.Id;
-        _focusTakesText = stop.TakesText;
+        _focusText = stop.Text;
         _focusVisible = true;
         RequestUpdate();
         if (_rects.TryGetValue(stop.Id, out var rect))

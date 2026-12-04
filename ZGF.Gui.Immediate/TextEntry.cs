@@ -112,8 +112,9 @@ public abstract record TextEntryStep
 /// <summary>
 /// The way text is typed without a keyboard, as with a gamepad: an on-screen keyboard the app draws
 /// (<c>BuiltInKeyboard</c>), or Steam's. The app gives one to <see cref="Ui.TextEntry"/> where the pad is how the app is
-/// used; the framework's text fields then begin entry when activated with the pad's A, or when the app asks
-/// (<see cref="Ui.AskTextEntry"/>), rather than taking focus for a hardware keyboard, and with none nothing changes.
+/// used; the framework's text fields then begin entry when activated with the pad's A, pressed with the pointer (as a
+/// touch arrives), or when the app asks (<see cref="Ui.AskTextEntry"/>), rather than taking focus for a hardware keyboard,
+/// which still types into the field through the entry; with none nothing changes.
 /// An implementation works one of two ways, as each of Steam's keyboards does: it edits in place, sending keys and text
 /// into the field as a hardware keyboard would (<see cref="TextEntryStep.Typing"/>, ending
 /// <see cref="TextEntryStep.Dismissed"/>), or it hands back the whole text once submitted, or cancelled
