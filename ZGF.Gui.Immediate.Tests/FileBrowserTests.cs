@@ -30,7 +30,7 @@ public sealed class FileBrowserTests : IDisposable
     public void Dispose() => Directory.Delete(_root, recursive: true);
 
     private void Show(FileBrowserRequest request, IReadOnlyList<FilePlace>? places = null,
-        Func<string, IReadOnlyList<string>, FileListing>? read = null)
+        Func<string, IReadOnlyList<string>, FileListing>? read = null, FileBrowserLook? look = null)
     {
         _browser = new FileBrowser(request, places ?? [new FilePlace(FilePlaceKind.Pictures, _root)], read: read);
         _frames = new UiFrames(new DefaultUiState(), width: 1280f, height: 800f, body: ui =>
@@ -38,7 +38,7 @@ public sealed class FileBrowserTests : IDisposable
             ui.UsualHintLabels = new UsualHintLabels("Select", "Back", "Options", "Type");
             if (_result != null)
                 return;
-            _result = _browser.Render(ui, Look, Words);
+            _result = _browser.Render(ui, look ?? Look, Words);
         }) { FrameTime = 1f / 60f };
         Read();
     }
@@ -256,6 +256,53 @@ public sealed class FileBrowserTests : IDisposable
         _frames.ClickOn(Selector.OfRole(SemanticRole.Button, "Save")).Frame(2);
 
         Assert.Equal(new FileBrowserResult.Picked(Path.Combine(_root, "fresh.png")), _result);
+    }
+
+    [Fact]
+    public void The_folder_open_is_shown_from_its_place_its_last_two_folders_after_an_ellipsis()
+    {
+        Show(Pictures);
+
+        Assert.Equal("Pictures", _browser.PathShown(_root, Words));
+        Assert.Equal("Pictures › Holidays", _browser.PathShown(Path.Combine(_root, "Holidays"), Words));
+        Assert.Equal("Pictures › … › b › c", _browser.PathShown(Path.Combine(_root, "a", "b", "c"), Words));
+        var elsewhere = Path.Combine(Path.GetTempPath(), "zgf-elsewhere");
+        Assert.Equal(elsewhere, _browser.PathShown(elsewhere, Words));
+    }
+
+    [Fact]
+    public void A_file_focused_is_previewed_beside_the_list_with_its_size_which_its_row_leaves_out()
+    {
+        Show(Pictures, look: Look with { PreviewSize = 240f });
+        var a = new FileInfo(Path.Combine(_root, "a.JPG"));
+        var detail = FileBrowser.Size(a.Length) + " · " + a.LastWriteTime.ToString("d", System.Globalization.CultureInfo.CurrentCulture);
+        Assert.False(_frames.Drew(FileBrowser.Size(a.Length)));
+        Assert.False(_frames.Drew(detail));
+
+        _frames.TapGamepad(GamepadButton.DpadDown).Frame(2);
+
+        Assert.True(_frames.Drew(detail));
+        // Beside the list, at the panel's right.
+        Assert.True(_frames.TextRects().First(text => text.Text == detail).Rect.X > 1280f - 240f - 80f);
+    }
+
+    [Fact]
+    public void The_list_keeps_a_ring_standing_outside_its_rows_inside_its_clip()
+    {
+        _browser = new FileBrowser(Pictures, [new FilePlace(FilePlaceKind.Pictures, _root)]);
+        var state = new DefaultUiState { Theme = UiTheme.Dark with { FocusRingGap = 3f, FocusRingWidth = 4f } };
+        _frames = new UiFrames(state, width: 1280f, height: 800f, body: ui => _result ??= _browser.Render(ui, Look, Words)) { FrameTime = 1f / 60f };
+        Read();
+
+        var row = _frames.RectOf(ui => EntryId(ui, "Holidays"));
+        var list = _frames.RectOf(ui =>
+        {
+            using (ui.UniqueId(ui.GetId("file-browser")))
+                return ui.GetId("list");
+        });
+        Assert.True(row.X - list.X >= 7f - 0.01f);
+        Assert.True(row.Y - list.Y >= 7f - 0.01f);
+        Assert.True(list.Right - row.Right >= 7f - 0.01f);
     }
 
     private static int EntryId(Ui ui, string name)

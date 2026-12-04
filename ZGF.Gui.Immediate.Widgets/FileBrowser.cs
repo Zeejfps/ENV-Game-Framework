@@ -52,9 +52,11 @@ public sealed record FileBrowserWords(
 /// <summary>How large a <see cref="FileBrowser"/> is drawn, in points: rows <see cref="RowHeight"/> tall, names at
 /// <see cref="FontSize"/> and details at <see cref="DetailSize"/>, <see cref="Gap"/> between parts, the places
 /// <see cref="PlacesWidth"/> wide, and the panel kept <see cref="Inset"/> from the window's sides and top and
-/// <see cref="BottomInset"/> from its bottom, as for a footer of the pad's prompts.</summary>
+/// <see cref="BottomInset"/> from its bottom, as for a footer of the pad's prompts. With a <see cref="PreviewSize"/>, a file
+/// to open is previewed beside the list that many points across, its size and when it changed under it rather than on its
+/// row.</summary>
 public sealed record FileBrowserLook(float RowHeight, float FontSize, float DetailSize, float Gap, float PlacesWidth, float Inset,
-    float BottomInset = 0f);
+    float BottomInset = 0f, float PreviewSize = 0f);
 
 /// <summary>A file or folder listed: its name and full path, and for a file its size and when it last changed.</summary>
 public sealed record FileEntry(string Name, string Path, bool IsFolder, long Size, DateTime Modified);
@@ -136,6 +138,9 @@ public sealed class FileBrowser
     private string? _replacing;
     private bool _focusList = true;
 
+    /// <summary>The file whose row last had focus in the folder open, which the preview shows.</summary>
+    private FileEntry? _previewed;
+
     /// <param name="request">What it is for.</param>
     /// <param name="places">The places down its side; it opens in the first unless <paramref name="start"/> is given.</param>
     /// <param name="start">The folder to open in, as the one a file was last picked from.</param>
@@ -214,6 +219,7 @@ public sealed class FileBrowser
         Folder = folder;
         _reading = null;
         _focusList = true;
+        _previewed = null;
     }
 
     /// <summary>Puts <paramref name="name"/> in the field naming the file to save.</summary>
@@ -231,8 +237,10 @@ public sealed class FileBrowser
         return Path.Combine(folder, name);
     }
 
-    /// <summary>Draws it over everything; how it ended, once, or null while it is open.</summary>
-    public FileBrowserResult? Render(Ui ui, FileBrowserLook look, FileBrowserWords words, Func<FileEntry, string?>? thumbnailOf = null)
+    /// <summary>Draws it over everything; how it ended, once, or null while it is open. <paramref name="previewOf"/> gives the
+    /// image of the file previewed (<see cref="FileBrowserLook.PreviewSize"/>), as large as that, else its row's picture is.</summary>
+    public FileBrowserResult? Render(Ui ui, FileBrowserLook look, FileBrowserWords words, Func<FileEntry, string?>? thumbnailOf = null,
+        Func<FileEntry, string?>? previewOf = null)
     {
         FileBrowserResult? result = null;
         var theme = ui.Theme;
@@ -272,6 +280,8 @@ public sealed class FileBrowser
                             PathRow(ui, look, words);
                             result = List(ui, look, words, thumbnailOf) ?? result;
                         }
+                        if (Previews(look))
+                            Preview(ui, look, previewOf ?? thumbnailOf);
                     }
                     result = Actions(ui, look, words) ?? result;
                 }
@@ -315,6 +325,61 @@ public sealed class FileBrowser
         _ => throw new ArgumentOutOfRangeException(nameof(place), place.Kind, null),
     };
 
+    /// <summary>How <paramref name="folder"/> is shown over the list: from the place it is in, by the place's name, its last
+    /// two folders under it after an ellipsis when there are more, each after a ›; a folder in no place as it is.</summary>
+    public string PathShown(string folder, FileBrowserWords words)
+    {
+        var place = PlaceOf(folder);
+        if (place == null)
+            return folder;
+        var under = folder.Length > place.Path.Length ? folder[place.Path.Length..] : "";
+        var parts = under.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+        string[] shown = parts.Length > 2 ? ["…", parts[^2], parts[^1]] : parts;
+        return string.Join(" › ", [PlaceName(place, words), .. shown]);
+    }
+
+    /// <summary>Whether a file is previewed beside the list: for a file to open, at a size the look gives.</summary>
+    private bool Previews(FileBrowserLook look) => look.PreviewSize > 0f && Request is FileBrowserRequest.Open;
+
+    /// <summary>The file whose row had focus last, large, its name and its size and when it changed under it; a mark for one
+    /// with no picture, and nothing before any had focus.</summary>
+    private void Preview(Ui ui, FileBrowserLook look, Func<FileEntry, string?>? imageOf)
+    {
+        var theme = ui.Theme;
+        var side = look.PreviewSize;
+        // Level with the list, under the folder's row.
+        using var column = ui.Column(ui.GetId("preview"), new Box
+        {
+            Width = Sizing.Fixed(side),
+            Gap = look.Gap / 2f,
+            Padding = new Spacing(0f, look.RowHeight + look.Gap / 2f, 0f, 0f),
+        });
+        var entry = _previewed;
+        using (ui.Box(new Box
+        {
+            Width = Sizing.Fixed(side),
+            Height = Sizing.Fixed(side),
+            Radius = theme.CornerRadius,
+            Clip = true,
+            Background = theme.Control,
+            AlignX = Align.Center,
+            AlignY = Align.Center,
+        }))
+        {
+            var image = entry == null ? null : imageOf?.Invoke(entry);
+            if (image != null)
+                ui.Image(image, side, side);
+            else if (entry != null)
+                ui.Glyph(FileGlyph, theme.TextMuted, side / 4f, new Box { Width = Sizing.Fit(side / 4f), Height = side / 4f });
+        }
+        if (entry == null)
+            return;
+        ui.Text(entry.Name, new Box { Width = Sizing.Grow() }, color: theme.Text, size: look.FontSize, bold: true, wrap: true, maxLines: 2);
+        var culture = CultureInfo.CurrentCulture;
+        ui.Text(Size(entry.Size) + " · " + entry.Modified.ToString("d", culture), new Box { Width = Sizing.Grow() }, color: theme.TextMuted,
+            size: look.DetailSize);
+    }
+
     /// <summary>The folder open and Up.</summary>
     private void PathRow(Ui ui, FileBrowserLook look, FileBrowserWords words)
     {
@@ -342,7 +407,7 @@ public sealed class FileBrowser
             ui.Semantics(up.Id, SemanticRole.Button, words.Up, up.Availability == ButtonAvailability.Enabled ? SemanticStates.None : SemanticStates.Disabled);
             if (up.Activated)
                 Up();
-            ui.Text(Folder, new Box { Width = Sizing.Grow() }, color: theme.TextMuted, size: look.DetailSize, overflow: TextOverflow.Ellipsis);
+            ui.Text(PathShown(Folder, words), new Box { Width = Sizing.Grow() }, color: theme.TextMuted, size: look.DetailSize, overflow: TextOverflow.Ellipsis);
         }
     }
 
@@ -380,8 +445,10 @@ public sealed class FileBrowser
                 }
                 FileBrowserResult? picked = null;
                 var offset = ui.ScrollOffset(listId).Y;
+                // Inset by the focus ring's reach, so the ring of a row standing outside it shows whole inside the list's clip.
+                var reach = theme.FocusRingReach;
                 using (var list = ui.VirtualScroll(listId, entries.Count, look.RowHeight + look.Gap / 4f, ref offset,
-                           new Box { Width = Sizing.Grow(), Height = Sizing.Grow() }))
+                           new Box { Width = Sizing.Grow(), Height = Sizing.Grow(), Padding = reach > 0f ? new Spacing(reach) : null }))
                 using (ui.FocusGroup(groupId))
                 {
                     for (var i = list.First; i < list.End; i++)
@@ -390,9 +457,13 @@ public sealed class FileBrowser
                         using (ui.Id(entry.Name))
                         using (ui.Column(new Box { Width = Sizing.Grow(), Height = Sizing.Fixed(look.RowHeight + look.Gap / 4f) }))
                         {
-                            var detail = entry.IsFolder ? null : Size(entry.Size);
+                            var detail = entry.IsFolder || Previews(look) ? null : Size(entry.Size);
                             var thumbnail = entry.IsFolder ? null : thumbnailOf?.Invoke(entry);
-                            if (!Row(ui, "entry", entry.Name, detail, entry.IsFolder ? FolderGlyph : FileGlyph, thumbnail, false, look))
+                            var pressed = Row(ui, "entry", entry.Name, detail, entry.IsFolder ? FolderGlyph : FileGlyph, thumbnail, false, look,
+                                out var focused);
+                            if (focused && !entry.IsFolder)
+                                _previewed = entry;
+                            if (!pressed)
                                 continue;
                             if (entry.IsFolder)
                                 Open(entry.Path);
@@ -411,10 +482,17 @@ public sealed class FileBrowser
 
     /// <summary>A row a pad, a pointer and a touch press alike: a picture or a mark, a name and its detail, lit while
     /// <paramref name="current"/>; whether it was pressed.</summary>
-    private static bool Row(Ui ui, string id, string name, string? detail, IconGlyph glyph, string? image, bool current, FileBrowserLook look)
+    private static bool Row(Ui ui, string id, string name, string? detail, IconGlyph glyph, string? image, bool current, FileBrowserLook look) =>
+        Row(ui, id, name, detail, glyph, image, current, look, out _);
+
+    /// <inheritdoc cref="Row(Ui, string, string, string?, IconGlyph, string?, bool, FileBrowserLook)"/>
+    /// <param name="focused">Whether the row has focus.</param>
+    private static bool Row(Ui ui, string id, string name, string? detail, IconGlyph glyph, string? image, bool current, FileBrowserLook look,
+        out bool focused)
     {
         var theme = ui.Theme;
         var state = ui.ButtonBehavior(id);
+        focused = ui.HasFocus(state.Id);
         var side = look.RowHeight - look.Gap / 2f;
         using (ui.Row(state.Id, new Box
         {

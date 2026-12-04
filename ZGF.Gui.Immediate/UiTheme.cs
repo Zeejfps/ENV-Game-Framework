@@ -187,6 +187,11 @@ public sealed partial record UiTheme
     /// <summary>The band between a widget's edge and a focus ring standing <see cref="FocusRingGap"/> outside it.</summary>
     public uint FocusRingGapColor { get => Or(field, Background); init; }
 
+    /// <summary>How far past a widget's edge its focus ring reaches: none where the ring is drawn on the widget, else
+    /// <see cref="FocusRingGap"/> and <see cref="FocusRingWidth"/>, the room a scroll keeps inside its edge so the ring of
+    /// what it holds shows whole rather than cut.</summary>
+    public float FocusRingReach => FocusRingGap > 0f ? FocusRingGap + FocusRingWidth : 0f;
+
     /// <summary>The thickness of a selected tab's marker.</summary>
     public float ActiveIndicatorWidth { get; init; } = 2f;
 

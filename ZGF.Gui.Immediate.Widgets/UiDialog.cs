@@ -302,7 +302,7 @@ public static partial class UiWidgets
     /// <summary>The room a dialog's body keeps inside its scroll: none, or where the theme rings focus outside a widget, the
     /// ring's reach, so the ring of a button at the body's edge, as its actions are, shows whole rather than cut by the scroll.</summary>
     private static Spacing BodyPadding(UiTheme theme) =>
-        theme.FocusRingGap > 0f ? new Spacing(theme.FocusRingGap + theme.FocusRingWidth) : default;
+        theme.FocusRingGap > 0f ? new Spacing(theme.FocusRingReach) : default;
 
     private static void Dismiss(Ui ui, ref bool open)
     {
