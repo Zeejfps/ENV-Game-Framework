@@ -313,6 +313,7 @@ public static partial class UiWidgets
         var radius = theme.SliderThumbSize / 2;
 
         var before = value;
+        ui.KeepPointerDrag(i.Id);
         if (i.Held && max > min && ui.TryGetRect(i.Id, out var rect))
         {
             var track = MathF.Max(1f, rect.Width - radius * 2);

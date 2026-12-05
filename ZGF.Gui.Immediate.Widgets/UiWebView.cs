@@ -156,6 +156,8 @@ public sealed class WebPage : IDisposable
     internal void Point(Ui ui, UiRect rect, Interaction interaction)
     {
         var input = ui.Input;
+        // The page scrolls and drags for itself.
+        ui.KeepPointerDrag(interaction.Id);
         var following = !input.PointerLocked && (interaction.Hovered || interaction.Held || _rightDown || _middleDown);
         if (!following)
         {

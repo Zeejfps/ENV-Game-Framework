@@ -59,6 +59,8 @@ public abstract partial class Ui
         public int RevealRow = -1;
         public readonly ScrollGlide GlideX = new();
         public readonly ScrollGlide GlideY = new();
+        public readonly ScrollFling FlingX = new();
+        public readonly ScrollFling FlingY = new();
         /// <summary>The frame in which the scroll last said it places focus in view itself
         /// (<see cref="Ui.ScrollsToFocusItself"/>), which focus scrolling then leaves alone.</summary>
         public long FocusPlacedFrame = -1;
@@ -411,6 +413,8 @@ public abstract partial class Ui
         var glide = Theme.ScrollGlide;
         state.GlideX.StopIfMoved(state.OffsetX);
         state.GlideY.StopIfMoved(state.OffsetY);
+        state.FlingX.StopIfMoved(state.OffsetX);
+        state.FlingY.StopIfMoved(state.OffsetY);
         if (id == _wheelX)
             state.OffsetX = TurnWheel(state.GlideX, state.OffsetX, _wheelDeltaX * step, state.MaxX, glide);
         if (id == _wheelY)
@@ -420,11 +424,17 @@ public abstract partial class Ui
             state.OffsetX = state.GlideX.Step(this, state.OffsetX, glide.Value);
             state.OffsetY = state.GlideY.Step(this, state.OffsetY, glide.Value);
         }
+        DragAndFling(id, state);
 
         var thumbX = state.ScrollsX && showBars ? Interact(HorizontalThumbId(id, axes)) : default;
         var thumbY = state.ScrollsY && showBars ? Interact(VerticalThumbId(id)) : default;
         DragThumb(state, thumbX, true);
         DragThumb(state, thumbY, false);
+        // A thumb drags for itself, never scrolling by the drag that moves it.
+        if (thumbX.Held)
+            KeepPointerDrag(thumbX.Id);
+        if (thumbY.Held)
+            KeepPointerDrag(thumbY.Id);
         state.OffsetX = MathF.Max(0f, state.OffsetX);
         state.OffsetY = MathF.Max(0f, state.OffsetY);
 
@@ -717,6 +727,7 @@ public abstract partial class Ui
         _scrollIds.Clear();
         _topScrolls.Clear();
         ScrollByGamepad();
+        BeginDragScroll();
         _wheelX = _wheelY = 0;
         _wheelDeltaX = _wheelDeltaY = 0f;
         if (_input.ScrollY == 0f && _input.ScrollX == 0f) return;

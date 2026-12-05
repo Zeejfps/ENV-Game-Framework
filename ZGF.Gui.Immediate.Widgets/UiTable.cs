@@ -274,6 +274,7 @@ public static partial class UiWidgets
                 continue;
             }
             var border = ui.Interact(TableBorderId(headerId, i));
+            ui.KeepPointerDrag(border.Id);
             hot[i] = border.Hovered || border.Held;
             if (hot[i])
                 ui.SetCursor(MouseCursor.ResizeHorizontal);

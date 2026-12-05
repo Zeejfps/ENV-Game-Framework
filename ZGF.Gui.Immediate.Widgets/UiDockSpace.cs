@@ -555,6 +555,8 @@ internal sealed class DockWalker
     // way, End shows arrows to all sides instead.
     private void GrabCursor(Interaction handle)
     {
+        // A handle drags its panel or window, never the page under it.
+        _ui.KeepPointerDrag(handle.Id);
         if (handle.Held)
             _ui.SetCursor(MouseCursor.Grabbing);
         else if (handle.Hovered)

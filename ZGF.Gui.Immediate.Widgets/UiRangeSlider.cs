@@ -63,6 +63,7 @@ public static partial class UiWidgets
         else
         {
             var i = ui.Interact(id);
+            ui.KeepPointerDrag(i.Id);
             focused = ui.TabStop(id);
             var hasRect = ui.TryGetRect(id, out var rect);
             var x = ui.Input.Pointer.X;

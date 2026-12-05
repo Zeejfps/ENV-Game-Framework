@@ -51,6 +51,7 @@ public readonly struct SplitPane : IDisposable
         var theme = _ui.Theme;
         var thickness = theme.SplitterSize;
         var held = _divider.Held;
+        _ui.KeepPointerDrag(_divider.Id);
         var color = held ? theme.Accent : _divider.Hovered ? theme.BorderStrong : theme.Separator;
         var line = held || _divider.Hovered ? MathF.Max(theme.SeparatorWidth, theme.FocusRingWidth) : theme.SeparatorWidth;
         var reach = DividerReach(theme);
