@@ -11,6 +11,42 @@ public enum FocusDirection
     Right,
 }
 
+/// <summary>How a <see cref="Ui.FocusGroup(int, FocusOrder)"/> orders its stops for the d-pad.</summary>
+public enum FocusOrder
+{
+    /// <summary>In no order: the d-pad goes to the nearest stop that way, wherever it was recorded.</summary>
+    None,
+
+    /// <summary>A column: down goes to the next of its stops recorded, up to the one before, whatever their widths
+    /// and places; left and right, and down from its last or up from its first, leave it.</summary>
+    Vertical,
+
+    /// <summary>A row: right goes to the next of its stops recorded, left to the one before; up and down, and past
+    /// either end, leave it.</summary>
+    Horizontal,
+}
+
+/// <summary>Where a d-pad stroke declared by <see cref="Ui.FocusRoute"/> or <see cref="Ui.FocusExit(int, FocusDirection, FocusTarget)"/>
+/// takes focus: onto a stop, into a group, or nowhere, the stroke taken.</summary>
+public abstract record FocusTarget
+{
+    private FocusTarget()
+    {
+    }
+
+    /// <summary>Onto the stop with id <see cref="Stop"/>, scrolled into view.</summary>
+    public sealed record ToStop(int Stop) : FocusTarget;
+
+    /// <summary>Into the <see cref="Ui.FocusGroup(int)"/> with id <see cref="Group"/>, as <see cref="Ui.FocusInto(int, bool)"/>
+    /// lands: on the stop it remembers when <see cref="Remembered"/> and that stop can be reached, else on the first of
+    /// its stops shown whole, or failing that shown at all.</summary>
+    public sealed record ToGroup(int Group, bool Remembered = true) : FocusTarget;
+
+    /// <summary>Nowhere: focus stays where it is and the stroke is taken, so nothing reading after sees it and no
+    /// move asked for by <see cref="Ui.MoveFocus(FocusDirection)"/> is made instead.</summary>
+    public sealed record Block : FocusTarget;
+}
+
 public abstract partial class Ui
 {
     /// <summary>The room, in points, focus scrolling leaves between the focused element and the edge of a scroll it
@@ -19,8 +55,9 @@ public abstract partial class Ui
     public float FocusScrollMargin { get; set; } = 20f;
 
     /// <summary>A stop recorded this frame: its id, whether it takes text, the element open when it was recorded,
-    /// whose ancestors are what clip and scroll it, and the innermost <see cref="FocusGroup(int)"/> it is in, or 0.</summary>
-    private readonly record struct TabStopEntry(int Id, FocusText Text, int Element, int Group);
+    /// whose ancestors are what clip and scroll it, the innermost <see cref="FocusGroup(int)"/> it is in, or 0, and the
+    /// input <see cref="Layer"/> it was recorded in, or 0 outside every layer.</summary>
+    private readonly record struct TabStopEntry(int Id, FocusText Text, int Element, int Group, int Layer);
 
     /// <summary>Whether what holds focus takes the keyboard's keys and text.</summary>
     private enum FocusText : byte
@@ -41,6 +78,24 @@ public abstract partial class Ui
     /// <summary>The stop last focused in a <see cref="FocusGroup(int)"/>, 0 for none yet, and the frame the group
     /// was last recorded in, for dropping it once unused.</summary>
     private readonly record struct FocusGroupMemory(int Stop, long Seen);
+
+    /// <summary>Where a <see cref="FocusGroup(int)"/> was recorded this frame: the group it is in, or 0, the input
+    /// <see cref="Layer"/> it is in, or 0, and how it orders its stops. The same every time it is recorded in a
+    /// frame.</summary>
+    private readonly record struct FocusGroupShape(int Parent, int Layer, FocusOrder Order);
+
+    /// <summary>A route or exit declared this frame: where it takes focus, and the input <see cref="Layer"/> it was
+    /// declared in, whose stops alone it applies to.</summary>
+    private readonly record struct DeclaredFocus(FocusTarget Target, int Layer);
+
+    /// <summary>What resolving a d-pad stroke did: moved focus, kept it where it was and took the stroke, or found
+    /// nothing to do and left the stroke for what reads after.</summary>
+    private enum FocusResult : byte
+    {
+        Moved,
+        Blocked,
+        Unhandled,
+    }
 
     /// <summary>A move of focus asked for by <see cref="MoveFocus(int)"/> or <see cref="MoveFocus(FocusDirection)"/>,
     /// made once the layers have settled.</summary>
@@ -81,11 +136,19 @@ public abstract partial class Ui
     }
 
     private readonly Stack<int> _focusGroups = new();
+
+    /// <summary>What each group remembers, kept across frames.</summary>
     private readonly Dictionary<int, FocusGroupMemory> _focusGroupMemory = new();
 
-    /// <summary>The group each <see cref="FocusGroup(int)"/> was last recorded in, 0 for none: a stop is in every group
-    /// around its own, which each remember it, though entering by direction looks only at the innermost.</summary>
-    private readonly Dictionary<int, int> _focusGroupParent = new();
+    /// <summary>Each <see cref="FocusGroup(int)"/> recorded this frame, cleared as the next begins: a stop is in every
+    /// group around its own, which each remember it, though entering by direction looks only at the innermost.</summary>
+    private readonly Dictionary<int, FocusGroupShape> _focusGroupShapes = new();
+
+    /// <summary>The <see cref="FocusRoute"/>s declared this frame, by stop and direction.</summary>
+    private readonly Dictionary<(int Stop, FocusDirection Direction), DeclaredFocus> _focusRoutes = new();
+
+    /// <summary>The <see cref="FocusExit(int, FocusDirection, FocusTarget)"/>s declared this frame, by group and direction.</summary>
+    private readonly Dictionary<(int Group, FocusDirection Direction), DeclaredFocus> _focusExits = new();
     private FocusMove? _deferredMove;
     private long _deferredMoveFrame;
 
@@ -103,18 +166,123 @@ public abstract partial class Ui
     /// nearest, so going up and down past rows keeps each row's place. Only the innermost group a stop is recorded
     /// in counts. What a group remembers is dropped once it goes unrecorded for about a thousand frames.
     /// </summary>
-    public Scope FocusGroup(int id)
+    public Scope FocusGroup(int id) => FocusGroup(id, FocusOrder.None);
+
+    /// <inheritdoc cref="FocusGroup(int)"/>
+    public Scope FocusGroup(string id) => FocusGroup(GetId(id), FocusOrder.None);
+
+    /// <summary>
+    /// A <see cref="FocusGroup(int)"/> whose stops the d-pad steps through in the order they are recorded this frame,
+    /// as <paramref name="order"/> says, rather than to the nearest: so a narrow stop under a wide one is reached
+    /// going down a column, where the nearest that way may lie beside it. Stops in groups inside it count as its own,
+    /// in the order recorded; stops not recorded this frame, or that no scroll can bring into view, are passed over.
+    /// Off either end of it, or across it, focus goes by the exits declared around it
+    /// (<see cref="FocusExit(int, FocusDirection, FocusTarget)"/>), else to the nearest stop that way outside it,
+    /// never back into it, even to one a group remembers. A group recorded more than once in a frame must be
+    /// recorded in the same group, layer and order each time, never inside itself, and an ordered group never inside
+    /// another in its layer: each throws <see cref="InvalidOperationException"/>.
+    /// </summary>
+    public Scope FocusGroup(int id, FocusOrder order)
     {
+        if (!Enum.IsDefined(order))
+            throw new ArgumentOutOfRangeException(nameof(order), order, "Not a focus order.");
+        if (_focusGroups.Contains(id))
+            throw new InvalidOperationException($"Focus group {id} is recorded inside itself.");
+        var shape = new FocusGroupShape(_focusGroups.Count > 0 ? _focusGroups.Peek() : 0, RecordingLayer, order);
+        if (_focusGroupShapes.TryGetValue(id, out var recorded))
+        {
+            if (recorded != shape)
+                throw new InvalidOperationException(
+                    $"Focus group {id} is recorded twice this frame, as {recorded} and as {shape}: give each place a group of its own.");
+        }
+        else
+        {
+            if (order != FocusOrder.None && OrderedAround(shape.Parent, shape.Layer) != 0)
+                throw new InvalidOperationException(
+                    $"Ordered focus group {id} is recorded inside ordered focus group {OrderedAround(shape.Parent, shape.Layer)}; ordered groups do not nest.");
+            _focusGroupShapes[id] = shape;
+        }
         _focusGroupMemory[id] = _focusGroupMemory.TryGetValue(id, out var memory)
             ? memory with { Seen = _frame }
             : new FocusGroupMemory(0, _frame);
-        _focusGroupParent[id] = _focusGroups.Count > 0 ? _focusGroups.Peek() : 0;
         _focusGroups.Push(id);
         return BeginScope(ScopeKind.FocusGroup);
     }
 
-    /// <inheritdoc cref="FocusGroup(int)"/>
-    public Scope FocusGroup(string id) => FocusGroup(GetId(id));
+    /// <inheritdoc cref="FocusGroup(int, FocusOrder)"/>
+    public Scope FocusGroup(string id, FocusOrder order) => FocusGroup(GetId(id), order);
+
+    /// <summary>
+    /// Declares, for this frame, where a d-pad stroke <paramref name="direction"/> takes focus from the stop
+    /// <paramref name="stop"/>: before anything else is looked at, onto a stop, into a group or, with
+    /// <see cref="FocusTarget.Block"/>, nowhere, the stroke taken. A target not recorded this frame, in another input
+    /// <see cref="Layer"/> or that no scroll can bring into view is passed over, and focus goes as if the route were
+    /// not declared; a target that is the stop itself keeps focus there and takes the stroke. The route applies only
+    /// while the stop is in the layer it is declared in. Declare it every frame it should hold, while recording,
+    /// before or after the stop; <see cref="MoveFocus(FocusDirection)"/> follows it too. Declaring a different target
+    /// for the same stop and direction in a frame throws <see cref="InvalidOperationException"/>.
+    /// </summary>
+    /// <remarks>
+    /// A stroke from a focused stop is resolved in this order, each step tried only when the one before gives nothing:
+    /// the stop's route; the next stop of the ordered group it is in (<see cref="FocusGroup(int, FocusOrder)"/>); then,
+    /// for each group around it with an exit that way (<see cref="FocusExit(int, FocusDirection, FocusTarget)"/>),
+    /// innermost first, the nearest of that group's stops that way, then the exit; and last the nearest stop that way
+    /// anywhere, as without any declaration. Routes, exits and orders reach no further than the input layer they are
+    /// declared in. On the frame a layer opens, the stops recorded under it before it began still count, as they
+    /// always have, and a stroke with nothing focused lands on the first stop recorded, which may be under it.
+    /// </remarks>
+    public void FocusRoute(int stop, FocusDirection direction, FocusTarget target) =>
+        Declare(_focusRoutes, "route", stop, direction, target);
+
+    /// <summary>
+    /// Declares, for this frame, where a d-pad stroke <paramref name="direction"/> leaving the
+    /// <see cref="FocusGroup(int)"/> <paramref name="group"/> takes focus: from any of its stops, once none of its own
+    /// stops lies that way (or, from an ordered group, past its end or across it), onto a stop, into a group or, with
+    /// <see cref="FocusTarget.Block"/>, nowhere, the stroke taken. A group around it with an exit too looks among its
+    /// own stops first again, then takes its exit. A target that cannot be reached is passed over, as for
+    /// <see cref="FocusRoute"/>, whose remarks give the whole order. The exit applies only in the layer it is declared
+    /// in, to a group recorded in that layer; declaring a different target for the same group and direction in a frame
+    /// throws <see cref="InvalidOperationException"/>.
+    /// </summary>
+    public void FocusExit(int group, FocusDirection direction, FocusTarget target) =>
+        Declare(_focusExits, "exit", group, direction, target);
+
+    /// <inheritdoc cref="FocusExit(int, FocusDirection, FocusTarget)"/>
+    public void FocusExit(string group, FocusDirection direction, FocusTarget target) =>
+        FocusExit(GetId(group), direction, target);
+
+    private void Declare(Dictionary<(int, FocusDirection), DeclaredFocus> declared, string kind, int source,
+        FocusDirection direction, FocusTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        if (!Enum.IsDefined(direction))
+            throw new ArgumentOutOfRangeException(nameof(direction), direction, "Not a focus direction.");
+        var noTarget = target switch
+        {
+            FocusTarget.ToStop toStop => toStop.Stop == 0,
+            FocusTarget.ToGroup toGroup => toGroup.Group == 0,
+            FocusTarget.Block => false,
+            _ => throw new ArgumentOutOfRangeException(nameof(target), target, "Not a focus target."),
+        };
+        if (source == 0 || noTarget)
+            throw new ArgumentException($"A focus {kind} goes from and to ids other than 0.");
+        var declaration = new DeclaredFocus(target, RecordingLayer);
+        if (declared.TryGetValue((source, direction), out var had))
+        {
+            if (had != declaration)
+                throw new InvalidOperationException(
+                    $"Focus {kind} {direction} from {source} is declared twice this frame, as {had} and as {declaration}.");
+            return;
+        }
+        declared[(source, direction)] = declaration;
+    }
+
+    private void BeginFocusDeclarations()
+    {
+        _focusGroupShapes.Clear();
+        _focusRoutes.Clear();
+        _focusExits.Clear();
+    }
 
     /// <summary>Says that the scroll with <paramref name="scrollId"/> brings focus into view itself, as a row of cards
     /// paging a page at a time does: a move of focus by direction or Tab then scrolls the scrolls around it, but not
@@ -170,7 +338,9 @@ public abstract partial class Ui
                 FocusToward(toward.Direction);
                 break;
             case FocusMove.Into into:
-                FocusIntoGroup(into.Group, into.Remembered);
+                var landing = StopInto(into.Group, into.Remembered, layer: null);
+                if (landing >= 0)
+                    FocusStop(landing);
                 break;
             case FocusMove.Onto onto:
                 var at = IndexOfStop(onto.Stop);
@@ -183,29 +353,35 @@ public abstract partial class Ui
     }
 
     /// <summary>Moves focus for this frame's gamepad: an A that asked for it brings focus in, and each d-pad stroke
-    /// nothing took moves it that way, taking the stroke when it does. Whether focus moved.</summary>
+    /// nothing took moves it that way, taking the stroke when it moves focus or a route blocks it. Whether focus moved
+    /// or a stroke was taken, either of which stands in for a move <see cref="MoveFocus(FocusDirection)"/> asked for.</summary>
     private bool TraverseByGamepad()
     {
         var entry = _entryAsked;
         _entryAsked = false;
         if (_tabStops.Count == 0) return false;
-        var moved = entry && _focused == 0 && EnterFocus();
+        var handled = entry && _focused == 0 && EnterFocus();
         var strokes = _input.Gamepad;
         var i = 0;
         while (i < strokes.Count)
         {
             var direction = DirectionOf(strokes[i].Button);
-            if (direction != null && FocusToward(direction.Value))
+            var result = direction == null ? FocusResult.Unhandled : FocusToward(direction.Value);
+            switch (result)
             {
-                _input.TakeGamepadAt(i);
-                moved = true;
-            }
-            else
-            {
-                i++;
+                case FocusResult.Moved:
+                case FocusResult.Blocked:
+                    _input.TakeGamepadAt(i);
+                    handled = true;
+                    break;
+                case FocusResult.Unhandled:
+                    i++;
+                    break;
+                default:
+                    throw new InvalidOperationException($"Unknown focus result {result}.");
             }
         }
-        return moved;
+        return handled;
     }
 
     private static FocusDirection? DirectionOf(GamepadButton button) => button switch
@@ -231,15 +407,58 @@ public abstract partial class Ui
         return false;
     }
 
-    /// <summary>Moves focus to the nearest stop in <paramref name="direction"/> from the focused element, as laid out
-    /// this frame, or with nothing focused to the first stop that shows. Candidates lie past the focused element's
-    /// centre that way; those overlapping it across the direction come before any that do not, then the nearest
-    /// by the gap along the direction plus twice the offset of their centres across it, the first recorded on a
-    /// tie. Entering a <see cref="FocusGroup(int)"/> lands on the stop it remembers. Whether focus moved.</summary>
-    private bool FocusToward(FocusDirection direction)
+    /// <summary>Moves focus <paramref name="direction"/> from the focused stop as the frame's declarations say, in the
+    /// order <see cref="FocusRoute"/>'s remarks give: its route, the next stop of its ordered group, the stops and
+    /// then the exit of each group around it with an exit that way, innermost first, and last the nearest stop that way
+    /// anywhere (<see cref="MoveToNearest"/>), leaving out the ordered group it stepped off. With nothing focused, to
+    /// the first stop that shows. What it did.</summary>
+    private FocusResult FocusToward(FocusDirection direction)
     {
-        if (_focused == 0) return EnterFocus();
-        if (!_rects.TryGetValue(_focused, out var fromRect)) return false;
+        if (_focused == 0) return EnterFocus() ? FocusResult.Moved : FocusResult.Unhandled;
+        if (!_rects.TryGetValue(_focused, out var fromRect)) return FocusResult.Unhandled;
+        var at = IndexOfStop(_focused);
+        if (at < 0) return MoveToNearest(direction, fromRect, within: 0, without: 0);
+        var from = _tabStops[at];
+
+        var route = DeclaredFor(_focusRoutes, from.Id, direction, from.Layer);
+        if (route != null)
+        {
+            var routed = MoveTo(route, from.Layer);
+            if (routed != FocusResult.Unhandled) return routed;
+        }
+
+        var ordered = OrderedAround(PolicyGroupOf(from), from.Layer);
+        if (ordered != 0)
+        {
+            var next = NextInOrder(ordered, at, direction);
+            if (next >= 0)
+            {
+                FocusStop(next);
+                return FocusResult.Moved;
+            }
+        }
+
+        for (var group = PolicyGroupOf(from); group != 0; group = PolicyParentOf(group))
+        {
+            var exit = DeclaredFor(_focusExits, group, direction, from.Layer);
+            if (exit == null) continue;
+            var inside = MoveToNearest(direction, fromRect, within: group, without: ordered);
+            if (inside != FocusResult.Unhandled) return inside;
+            var exited = MoveTo(exit, from.Layer);
+            if (exited != FocusResult.Unhandled) return exited;
+        }
+
+        return MoveToNearest(direction, fromRect, within: 0, without: ordered);
+    }
+
+    /// <summary>Moves focus to the nearest stop in <paramref name="direction"/> from <paramref name="fromRect"/>, as laid
+    /// out this frame, among the stops of the group <paramref name="within"/> (any, for 0) that are not in the group
+    /// <paramref name="without"/> (none, for 0). Candidates lie past the focused element's centre that way; those
+    /// overlapping it across the direction come before any that do not, then the nearest by the gap along the
+    /// direction plus twice the offset of their centres across it, the first recorded on a tie. Entering a
+    /// <see cref="FocusGroup(int)"/> lands on the stop it remembers. Moved, or unhandled with none.</summary>
+    private FocusResult MoveToNearest(FocusDirection direction, UiRect fromRect, int within, int without)
+    {
         var from = Project(fromRect, direction);
         var best = -1;
         var bestInBeam = false;
@@ -255,57 +474,147 @@ public abstract partial class Ui
             if (best >= 0 && bestInBeam && !inBeam) continue;
             var score = MathF.Max(0f, to.Start - from.End) + 2f * MathF.Abs(to.CrossMiddle - from.CrossMiddle);
             if (best >= 0 && inBeam == bestInBeam && score >= bestScore) continue;
+            if (within != 0 && !InPolicyGroup(stop, within)) continue;
+            if (without != 0 && InPolicyGroup(stop, without)) continue;
             if (!Reachable(stop.Element, rect, throughScrolls: true)) continue;
             best = i;
             bestInBeam = inBeam;
             bestScore = score;
         }
-        if (best < 0) return false;
+        if (best < 0) return FocusResult.Unhandled;
+        // The stop a group remembers has that group as its innermost, as the nearest has, so it is in within and out
+        // of without as the nearest is.
         FocusStop(RememberedIn(_tabStops[best].Group, GroupOfStop(_focused), best));
-        return true;
+        return FocusResult.Moved;
     }
 
-    /// <summary>Focuses a stop in <paramref name="group"/> as <see cref="FocusInto(int, bool)"/> says. Whether there was one.</summary>
-    private bool FocusIntoGroup(int group, bool remembered)
+    /// <summary>Moves focus to <paramref name="target"/> from a stop in input layer <paramref name="layer"/>: moved;
+    /// blocked, for a block or a target that is the focused stop; or unhandled, for a target not recorded this frame
+    /// in that layer or that no scroll can bring into view.</summary>
+    private FocusResult MoveTo(FocusTarget target, int layer)
+    {
+        int to;
+        switch (target)
+        {
+            case FocusTarget.ToStop toStop:
+                to = IndexOfStop(toStop.Stop);
+                if (to < 0 || _tabStops[to].Layer != layer || !_rects.TryGetValue(toStop.Stop, out var rect)
+                    || !Reachable(_tabStops[to].Element, rect, throughScrolls: true))
+                    return FocusResult.Unhandled;
+                break;
+            case FocusTarget.ToGroup toGroup:
+                to = StopInto(toGroup.Group, toGroup.Remembered, layer);
+                if (to < 0) return FocusResult.Unhandled;
+                break;
+            case FocusTarget.Block:
+                return FocusResult.Blocked;
+            default:
+                throw new InvalidOperationException($"Unknown focus target {target}.");
+        }
+        if (_tabStops[to].Id == _focused) return FocusResult.Blocked;
+        FocusStop(to);
+        return FocusResult.Moved;
+    }
+
+    /// <summary>What <paramref name="declared"/> holds for <paramref name="source"/> and <paramref name="direction"/>,
+    /// if it was declared in input layer <paramref name="layer"/>; else null.</summary>
+    private static FocusTarget? DeclaredFor(Dictionary<(int, FocusDirection), DeclaredFocus> declared, int source,
+        FocusDirection direction, int layer) =>
+        declared.TryGetValue((source, direction), out var declaration) && declaration.Layer == layer
+            ? declaration.Target
+            : null;
+
+    /// <summary>The index of the next stop after the one at <paramref name="at"/>, in record order, of the ordered
+    /// group <paramref name="group"/> going <paramref name="direction"/>, passing over any that no scroll can bring into
+    /// view; -1 past its end, or across its axis.</summary>
+    private int NextInOrder(int group, int at, FocusDirection direction)
+    {
+        var order = _focusGroupShapes[group].Order;
+        var by = (order, direction) switch
+        {
+            (FocusOrder.Vertical, FocusDirection.Down) or (FocusOrder.Horizontal, FocusDirection.Right) => 1,
+            (FocusOrder.Vertical, FocusDirection.Up) or (FocusOrder.Horizontal, FocusDirection.Left) => -1,
+            (FocusOrder.Vertical or FocusOrder.Horizontal, _) => 0,
+            _ => throw new InvalidOperationException($"Focus group {group} is not ordered ({order})."),
+        };
+        if (by == 0) return -1;
+        for (var i = at + by; i >= 0 && i < _tabStops.Count; i += by)
+        {
+            var stop = _tabStops[i];
+            if (!InPolicyGroup(stop, group) || !_rects.TryGetValue(stop.Id, out var rect)) continue;
+            if (Reachable(stop.Element, rect, throughScrolls: true))
+                return i;
+        }
+        return -1;
+    }
+
+    /// <summary>The innermost group of <paramref name="stop"/> whose routes, exits and order apply to it: its own,
+    /// when recorded in the stop's input layer, else 0.</summary>
+    private int PolicyGroupOf(TabStopEntry stop) =>
+        stop.Group != 0 && _focusGroupShapes[stop.Group].Layer == stop.Layer ? stop.Group : 0;
+
+    /// <summary>The group <paramref name="group"/> is in, while that is in the same input layer, else 0: a layer
+    /// recorded inside a group is cut off from it.</summary>
+    private int PolicyParentOf(int group)
+    {
+        var shape = _focusGroupShapes[group];
+        return shape.Parent != 0 && _focusGroupShapes[shape.Parent].Layer == shape.Layer ? shape.Parent : 0;
+    }
+
+    /// <summary>The ordered group <paramref name="group"/> is, or is in, within input layer <paramref name="layer"/>;
+    /// 0 for none.</summary>
+    private int OrderedAround(int group, int layer)
+    {
+        while (group != 0)
+        {
+            var shape = _focusGroupShapes[group];
+            if (shape.Layer != layer) return 0;
+            if (shape.Order != FocusOrder.None) return group;
+            group = shape.Parent;
+        }
+        return 0;
+    }
+
+    /// <summary>Whether <paramref name="stop"/> is in <paramref name="group"/>, or a group inside it, within the input
+    /// layer the group is in.</summary>
+    private bool InPolicyGroup(TabStopEntry stop, int group) =>
+        _focusGroupShapes.TryGetValue(group, out var shape) && shape.Layer == stop.Layer && InGroup(stop.Group, group);
+
+    /// <summary>The index of the stop <see cref="FocusInto(int, bool)"/> lands on in <paramref name="group"/>, among
+    /// those in input layer <paramref name="layer"/> when one is given; -1 for none.</summary>
+    private int StopInto(int group, bool remembered, int? layer)
     {
         if (remembered && _focusGroupMemory.TryGetValue(group, out var memory) && memory.Stop != 0)
         {
             var at = IndexOfStop(memory.Stop);
-            if (at >= 0 && InGroup(_tabStops[at].Group, group) && _rects.TryGetValue(memory.Stop, out var rect)
-                && Reachable(_tabStops[at].Element, rect, throughScrolls: true))
-            {
-                FocusStop(at);
-                return true;
-            }
+            if (at >= 0 && InGroup(_tabStops[at].Group, group) && (layer == null || _tabStops[at].Layer == layer)
+                && _rects.TryGetValue(memory.Stop, out var rect) && Reachable(_tabStops[at].Element, rect, throughScrolls: true))
+                return at;
         }
         var partly = -1;
         for (var i = 0; i < _tabStops.Count; i++)
         {
             var stop = _tabStops[i];
             if (!InGroup(stop.Group, group) || !_rects.TryGetValue(stop.Id, out var rect)) continue;
+            if (layer != null && stop.Layer != layer) continue;
             if (!Shown(stop.Element, rect, throughScrolls: false, out var shown)) continue;
-            if (shown == rect)
-            {
-                FocusStop(i);
-                return true;
-            }
+            if (shown == rect) return i;
             if (partly < 0)
                 partly = i;
         }
-        if (partly < 0) return false;
-        FocusStop(partly);
-        return true;
+        return partly;
     }
 
     /// <summary>Whether a stop whose innermost group is <paramref name="inner"/> is in <paramref name="group"/>: that
-    /// group, or one inside it.</summary>
+    /// group, or one inside it, as recorded this frame. Ends, as a group is recorded in itself never and in one other
+    /// only, recorded before it.</summary>
     private bool InGroup(int inner, int group)
     {
-        // A group recorded inside itself would loop; no nesting is ever this deep.
-        for (var depth = 0; inner != 0 && depth < 64; depth++)
+        while (inner != 0)
         {
             if (inner == group) return true;
-            if (!_focusGroupParent.TryGetValue(inner, out inner)) return false;
+            if (!_focusGroupShapes.TryGetValue(inner, out var shape)) return false;
+            inner = shape.Parent;
         }
         return false;
     }
@@ -493,12 +802,10 @@ public abstract partial class Ui
         if (at >= 0)
         {
             var stop = _tabStops[at];
-            var group = stop.Group;
-            for (var depth = 0; group != 0 && depth < 64; depth++)
+            for (var group = stop.Group; group != 0; group = _focusGroupShapes[group].Parent)
             {
                 if (_focusGroupMemory.TryGetValue(group, out var memory))
                     _focusGroupMemory[group] = memory with { Stop = stop.Id };
-                if (!_focusGroupParent.TryGetValue(group, out group)) break;
             }
         }
         AimGamepadScroll(at < 0 ? -1 : _tabStops[at].Element);
@@ -513,9 +820,6 @@ public abstract partial class Ui
                 _expiredStates.Add(id);
         }
         foreach (var id in _expiredStates)
-        {
             _focusGroupMemory.Remove(id);
-            _focusGroupParent.Remove(id);
-        }
     }
 }

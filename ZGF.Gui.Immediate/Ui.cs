@@ -449,6 +449,7 @@ public abstract partial class Ui
         _focusClaimed = false;
         _tabStops.Clear();
         _focusGroups.Clear();
+        BeginFocusDeclarations();
         BeginGamepad(input);
         BeginIme();
         BeginTitleBar();
@@ -751,14 +752,16 @@ public abstract partial class Ui
     /// <summary>Puts <paramref name="id"/> in this frame's Tab order, the order stops are recorded
     /// in, and answers <see cref="HasFocus"/>. Tab and Shift+Tab left over once the frame is recorded
     /// move focus to the next or previous stop of the topmost <see cref="Layer"/>, and a gamepad's d-pad
-    /// (or left stick) to the nearest stop that way, by where each was laid out this frame; a widget that
+    /// (or left stick) the way the frame's routes, exits and orders say (<see cref="FocusRoute"/>), else to the
+    /// nearest stop that way, by where each was laid out this frame; a widget that
     /// wants Tab or a direction for itself takes the key or the stroke first. A stop is in the
     /// <see cref="FocusGroup(int)"/> it is recorded in, and focus moved to it scrolls every scroll it is
     /// recorded in to show it. <paramref name="takesText"/> and <paramref name="padEnters"/> are as for <see cref="Focus"/>.</summary>
     public bool TabStop(int id, bool takesText = false, bool padEnters = false)
     {
         if (_block == InputBlock.None)
-            _tabStops.Add(new TabStopEntry(id, TextOf(takesText, padEnters), _open.Peek(), _focusGroups.Count > 0 ? _focusGroups.Peek() : 0));
+            _tabStops.Add(new TabStopEntry(id, TextOf(takesText, padEnters), _open.Peek(),
+                _focusGroups.Count > 0 ? _focusGroups.Peek() : 0, RecordingLayer));
         return HasFocus(id);
     }
 
@@ -777,9 +780,10 @@ public abstract partial class Ui
         RequestUpdate();
     }
 
-    /// <summary>Moves focus to the nearest stop in <paramref name="direction"/>, as the d-pad would, or with nothing
-    /// focused to the first stop that shows, at the same time <see cref="MoveFocus(int)"/> would move it; nothing
-    /// that way leaves focus where it is.</summary>
+    /// <summary>Moves focus in <paramref name="direction"/> as the d-pad would, by the routes, exits and orders declared
+    /// in the frame it moves in (<see cref="FocusRoute"/>), else to the nearest stop that way, or with nothing focused to
+    /// the first stop that shows, at the same time <see cref="MoveFocus(int)"/> would move it; nothing that way, or a
+    /// route that blocks it, leaves focus where it is.</summary>
     public void MoveFocus(FocusDirection direction)
     {
         _deferredMove = FocusMove.TowardOf(direction);
