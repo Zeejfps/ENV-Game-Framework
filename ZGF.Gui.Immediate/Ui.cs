@@ -474,6 +474,7 @@ public abstract partial class Ui
         BeginLayers(input);
         _scopes.Clear();
         _tree.Clear();
+        _shownWithFocus.Clear();
         _open.Clear();
         _surfaces = 0;
         BeginScrolls();

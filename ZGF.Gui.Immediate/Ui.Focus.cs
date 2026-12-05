@@ -289,6 +289,19 @@ public abstract partial class Ui
     /// this one. Call it every frame it should hold, while recording.</summary>
     public void ScrollsToFocusItself(int scrollId) => GetState<ScrollState>(scrollId).FocusPlacedFrame = _frame;
 
+    /// <summary>The elements of this frame that focus inside shows whole (<see cref="ShowWholeWithFocus"/>), by index.</summary>
+    private readonly HashSet<int> _shownWithFocus = new();
+
+    /// <summary>Says the element being recorded is brought into view whole as focus moves onto a stop inside it, as a
+    /// shelf's title with its cards is, rather than the stop alone: the scrolls around it show all of it with
+    /// <see cref="FocusScrollMargin"/> round it, or its start where it is taller or wider than they are. Scrolls inside it
+    /// still show only the stop. Call it every frame it should hold, while the element is open.</summary>
+    public void ShowWholeWithFocus()
+    {
+        if (_open.Count > 0)
+            _shownWithFocus.Add(_open.Peek());
+    }
+
     /// <summary>Moves focus into the <see cref="FocusGroup(int)"/> with <paramref name="groupId"/>, showing it, at the
     /// time <see cref="MoveFocus(FocusDirection)"/> would move it: to the stop the group remembers, among those in it or
     /// in a group inside it, when <paramref name="remembered"/> and that stop is still recorded and can be reached; else
@@ -737,6 +750,9 @@ public abstract partial class Ui
             var id = e.Id;
             var parent = e.Parent;
             var frame = new UiRect(e.X, e.Y, e.W, e.H);
+            // Inner scrolls have already moved the stop within the element, which they never move.
+            if (_shownWithFocus.Contains(index))
+                item = Union(item, frame);
             var scroll = id != 0 && _scrollIds.Contains(id) ? ScrollStateOf(id) : null;
             if (scroll != null)
             {
@@ -745,6 +761,13 @@ public abstract partial class Ui
             }
             index = parent;
         }
+    }
+
+    private static UiRect Union(UiRect a, UiRect b)
+    {
+        var x = MathF.Min(a.X, b.X);
+        var y = MathF.Min(a.Y, b.Y);
+        return new UiRect(x, y, MathF.Max(a.Right, b.Right) - x, MathF.Max(a.Bottom, b.Bottom) - y);
     }
 
     private UiRect BringIntoView(ScrollState scroll, UiRect view, UiRect item)
