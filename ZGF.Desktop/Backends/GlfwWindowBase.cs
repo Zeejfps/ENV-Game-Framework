@@ -197,29 +197,42 @@ public abstract class GlfwWindowBase : IWindow
 
     public void Restore() => GLFW.Glfw.RestoreWindow(GlfwWindow);
 
-    public bool IsFullscreen => GLFW.Glfw.GetWindowMonitor(GlfwWindow) != Monitor.None;
+    public bool IsFullscreen => Platform.HasOwnFullscreen
+        ? Platform.IsFullscreen(NativeHandle)
+        : GLFW.Glfw.GetWindowMonitor(GlfwWindow) != Monitor.None;
 
     public void EnterFullscreen()
     {
         if (IsFullscreen) return;
+        NeedsRedraw = true;
+        if (Platform.HasOwnFullscreen)
+        {
+            Platform.EnterFullscreen(NativeHandle);
+            return;
+        }
         var monitor = MonitorHoldingMiddle();
         if (monitor == Monitor.None) return;
         var mode = GLFW.Glfw.GetVideoMode(monitor);
-        GLFW.Glfw.SetWindowAttribute(GlfwWindow, WindowAttribute.AutoIconify, Platform.FullscreenMinimizesWhenLeft);
+        GLFW.Glfw.SetWindowAttribute(GlfwWindow, WindowAttribute.AutoIconify, false);
         GLFW.Glfw.SetWindowMonitor(GlfwWindow, monitor, 0, 0, mode.Width, mode.Height, mode.RefreshRate);
         Platform.AfterEnterFullscreen(NativeHandle);
-        NeedsRedraw = true;
     }
 
     public void LeaveFullscreen(int screenX, int screenY, int widthPoints, int heightPoints)
     {
         if (!IsFullscreen) return;
+        NeedsRedraw = true;
+        if (Platform.HasOwnFullscreen)
+        {
+            // The platform puts back the frame the window had, which is the one given.
+            Platform.LeaveFullscreen(NativeHandle);
+            return;
+        }
         GLFW.Glfw.SetWindowMonitor(GlfwWindow, Monitor.None, screenX, screenY, widthPoints, heightPoints, 0);
         // GLFW places the window by its frame's styles; a content reaching under the title bar is put back where it was
         // the way SetPosition and SetSize put it.
         SetPosition(screenX, screenY);
         SetSize(widthPoints, heightPoints);
-        NeedsRedraw = true;
     }
 
     /// <summary>The monitor holding the window's middle, else the nearest to it, else the primary one; none when no

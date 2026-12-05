@@ -56,10 +56,21 @@ internal class WindowPlatform
 
     public virtual void SetInputEnabled(IntPtr window, bool enabled) { }
 
-    /// <summary>Whether a fullscreen window is minimized when it loses focus, as GLFW does by default: on macOS, where
-    /// GLFW floats a fullscreen window over the menu bar and every other app's windows, so that another app brought
-    /// forward (a browser opened for sign-in) is seen. Elsewhere it stays, as another app's window can come over it.</summary>
-    public virtual bool FullscreenMinimizesWhenLeft => false;
+    /// <summary>Whether the platform makes a window fullscreen its own way (<see cref="IsFullscreen"/>,
+    /// <see cref="EnterFullscreen"/>, <see cref="LeaveFullscreen"/>) rather than by GLFW's monitor: on macOS, where GLFW's
+    /// sets the display to the listed video mode nearest the one asked for, and the list holds none of the scaled modes a
+    /// Retina display runs in, so the screen's resolution changed and the window was lost.</summary>
+    public virtual bool HasOwnFullscreen => false;
+
+    /// <summary>Whether <paramref name="window"/> is fullscreen the platform's own way, however it got there.</summary>
+    public virtual bool IsFullscreen(IntPtr window) => false;
+
+    /// <summary>Makes <paramref name="window"/> fullscreen the platform's own way.</summary>
+    public virtual void EnterFullscreen(IntPtr window) { }
+
+    /// <summary>Takes <paramref name="window"/> out of the platform's own fullscreen, the platform putting back the frame
+    /// it had.</summary>
+    public virtual void LeaveFullscreen(IntPtr window) { }
 
     /// <summary>After GLFW made <paramref name="window"/> fullscreen: lets other windows come over it where GLFW keeps
     /// it above them.</summary>

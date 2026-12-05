@@ -136,6 +136,9 @@ internal sealed class FakeWindow : IWindow
 
     public void EnterFullscreen() => IsFullscreen = true;
 
+    /// <summary>Leaves fullscreen as the window itself does, as from macOS's green button, the host not asking.</summary>
+    public void LeaveFullscreenByItself() => IsFullscreen = false;
+
     public void LeaveFullscreen(int screenX, int screenY, int widthPoints, int heightPoints)
     {
         if (!IsFullscreen) return;

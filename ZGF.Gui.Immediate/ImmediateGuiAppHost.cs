@@ -488,6 +488,7 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
         _render.Fonts.AdvanceFrame();
         var (dt, seconds) = NextFrameTime();
 
+        FollowFullscreen();
         _ui.WindowBounds = WindowBounds;
         ShowCaptionButtonsToUi();
         _drawing = true;
@@ -741,6 +742,15 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
             TrackBounds();
         }
         RequestRedraw();
+    }
+
+    /// <summary>Takes in a fullscreen the window left by itself (macOS's green button or View menu), which put it back,
+    /// so its bounds are kept again from where it is now.</summary>
+    private void FollowFullscreen()
+    {
+        if (_automation != null || !_fullscreen.Follow(_window))
+            return;
+        TrackBounds();
     }
 
     private void BringToFrontIfRequested()
@@ -1508,7 +1518,9 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
 
     private void TrackBounds()
     {
-        if (_window.IsMaximized || MaximizedBeforeFullscreen != null || _window.Width <= 0 || _window.Height <= 0) return;
+        // A window fullscreen by itself (macOS's green button) is not at bounds of its own either.
+        if (_window.IsMaximized || MaximizedBeforeFullscreen != null || _window.IsFullscreen
+            || _window.Width <= 0 || _window.Height <= 0) return;
         _window.GetPosition(out var x, out var y);
         _normalBounds = (x, y, _window.Width, _window.Height);
     }

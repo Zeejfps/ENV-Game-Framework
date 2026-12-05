@@ -39,6 +39,16 @@ public sealed class WindowFullscreen
         _before = new Before(x, y, width, height, maximized, titleBar);
     }
 
+    /// <summary>Forgets a fullscreen <paramref name="window"/> has left by itself, as macOS's own is left from the green
+    /// button or the View menu, which puts the window back as it was; true when it did. Call it before each frame, so
+    /// the window is not thought fullscreen, nor taken into fullscreen again by the next <see cref="Leave"/>.</summary>
+    public bool Follow(IWindow window)
+    {
+        if (_before == null || window.IsFullscreen) return false;
+        _before = null;
+        return true;
+    }
+
     /// <summary>Puts <paramref name="window"/> back as it was before <see cref="Enter"/>; the title bar its content reaches
     /// under again, or null for none. <see cref="IsFullscreen"/> stays true until it is all done.</summary>
     public TitleBarContent? Leave(IWindow window)

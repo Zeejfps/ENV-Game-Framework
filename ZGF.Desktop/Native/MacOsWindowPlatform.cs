@@ -7,7 +7,30 @@ namespace ZGF.Desktop;
 [SupportedOSPlatform("macos")]
 internal sealed unsafe class MacOsWindowPlatform : WindowPlatform
 {
-    public override bool FullscreenMinimizesWhenLeft => true;
+    // Fullscreen is macOS's own (toggleFullScreen:): the window gets a Space of its own on its screen, below a notch,
+    // with the menu bar and Dock hidden, at the display's mode as it is. AppKit sets the style mask and the frame
+    // before toggleFullScreen: returns, the animation following, so the window reads as fullscreen, or not, at once;
+    // leaving puts back the frame it had, zoomed or not. The green button and the View menu enter and leave it too.
+    public override bool HasOwnFullscreen => true;
+
+    public override bool IsFullscreen(IntPtr nsWindow) =>
+        nsWindow != IntPtr.Zero && (GetUnsigned(nsWindow, Sel("styleMask")) & NSWindowStyleMaskFullScreen) != 0;
+
+    public override void EnterFullscreen(IntPtr nsWindow)
+    {
+        if (nsWindow == IntPtr.Zero || IsFullscreen(nsWindow)) return;
+        // GLFW lets only a resizable window take a Space of its own; a fixed-size one is let for this.
+        var behavior = GetUnsigned(nsWindow, Sel("collectionBehavior"));
+        msg_Void_ULong(nsWindow, Sel("setCollectionBehavior:"),
+            (behavior & ~NSWindowCollectionBehaviorFullScreenNone) | NSWindowCollectionBehaviorFullScreenPrimary);
+        msg_Void_IntPtr(nsWindow, Sel("toggleFullScreen:"), IntPtr.Zero);
+    }
+
+    public override void LeaveFullscreen(IntPtr nsWindow)
+    {
+        if (!IsFullscreen(nsWindow)) return;
+        msg_Void_IntPtr(nsWindow, Sel("toggleFullScreen:"), IntPtr.Zero);
+    }
 
     // The windows whose pinches are watched, by NSWindow, and the content view classes taught to answer them. GLFW's
     // view doesn't implement magnifyWithEvent:, so AppKit would pass a pinch up the responder chain and drop it; the
@@ -25,6 +48,8 @@ internal sealed unsafe class MacOsWindowPlatform : WindowPlatform
     private const ulong NSWindowCollectionBehaviorTransient = 1UL << 3;
     private const ulong NSWindowCollectionBehaviorIgnoresCycle = 1UL << 6;
     private const ulong NSWindowCollectionBehaviorCanJoinAllSpaces = 1UL << 0;
+    private const ulong NSWindowCollectionBehaviorFullScreenPrimary = 1UL << 7;
+    private const ulong NSWindowCollectionBehaviorFullScreenNone = 1UL << 9;
 
     private const long NSWindowAbove = 1;
 
@@ -102,7 +127,7 @@ internal sealed unsafe class MacOsWindowPlatform : WindowPlatform
 
     private void SetResizable(IntPtr nsWindow, bool resizable)
     {
-        var mask = GetStyleMask(nsWindow, Sel("styleMask"));
+        var mask = GetUnsigned(nsWindow, Sel("styleMask"));
         if (resizable)
         {
             if (_resizingOff.Remove(nsWindow))
@@ -155,7 +180,7 @@ internal sealed unsafe class MacOsWindowPlatform : WindowPlatform
     private static extern void SetLevel(IntPtr receiver, IntPtr selector, long level);
 
     [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
-    private static extern ulong GetStyleMask(IntPtr receiver, IntPtr selector);
+    private static extern ulong GetUnsigned(IntPtr receiver, IntPtr selector);
 
     [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
     private static extern void AddChildWindow(IntPtr receiver, IntPtr selector, IntPtr child, long order);

@@ -47,6 +47,24 @@ public sealed class WindowFullscreenTests
     }
 
     [Fact]
+    public void A_fullscreen_the_window_left_by_itself_is_forgotten_and_not_entered_again_by_leaving()
+    {
+        var window = new FakeWindow();
+        var fullscreen = new WindowFullscreen();
+        fullscreen.Enter(window, 10, 20, 900, 600, titleBar: null);
+        Assert.False(fullscreen.Follow(window));
+        Assert.True(fullscreen.IsFullscreen);
+
+        window.LeaveFullscreenByItself();
+
+        Assert.True(fullscreen.Follow(window));
+        Assert.False(fullscreen.IsFullscreen);
+        Assert.Null(fullscreen.MaximizedBefore);
+        fullscreen.Leave(window);
+        Assert.False(window.IsFullscreen);
+    }
+
+    [Fact]
     public void Bounds_are_not_to_be_kept_until_leaving_is_done()
     {
         var window = new FakeWindow { CanExtendIntoTitleBar = true, TitleBarHeight = 32 };

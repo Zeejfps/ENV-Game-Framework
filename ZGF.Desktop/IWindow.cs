@@ -98,11 +98,13 @@ public interface IWindow : IDisposable
     // Makes the window cover the monitor it is on (the one holding its middle), borderless, at the monitor's own video
     // mode, so the display never changes mode: GLFW's windowed full screen, which Windows takes off topmost, so other
     // windows (a browser) can come over it; X11 and Wayland ask the window manager or compositor for it (gamescope
-    // included); on macOS GLFW floats it over the menu bar and the Dock, and minimizes it when another app comes
-    // forward. Nothing while already fullscreen.
+    // included); on macOS it is macOS's own fullscreen, a Space of its own on the window's screen, below a notch, with
+    // the menu bar and Dock hidden, which the user can also enter and leave from the green button or the View menu.
+    // Nothing while already fullscreen.
     void EnterFullscreen();
     // Puts a fullscreen window back in its frame at the bounds given, in screen coordinates as GetPosition and
-    // Width/Height read them; the caller maximizes it again if it was. Nothing while not fullscreen.
+    // Width/Height read them (macOS puts back the frame it had, which is the same); the caller maximizes it again if it
+    // was. Nothing while not fullscreen.
     void LeaveFullscreen(int screenX, int screenY, int widthPoints, int heightPoints);
     void SetPosition(int screenX, int screenY);
     void SetSize(int widthPoints, int heightPoints);
