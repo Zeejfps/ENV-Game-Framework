@@ -13,8 +13,22 @@ public static partial class UiWidgets
 
     /// <summary>What a text area paints under its text: <see cref="Shown"/> is the text with any
     /// composition in it, which starts at <see cref="PreeditStart"/>; the selection and caret index into it.</summary>
-    private readonly record struct AreaPaint(Ui Ui, string Shown, int SelectionStart, int SelectionEnd, int Caret, bool ShowsCaret,
+    private readonly record struct AreaPaint(Ui Ui, AreaLook Look, string Shown, int SelectionStart, int SelectionEnd, int Caret, bool ShowsCaret,
         PreeditText Preedit, int PreeditStart);
+
+    /// <summary>The theme a text area is recorded under, as its painter needs it: the text's size, family and line
+    /// height, and the inks and widths of its caret, selection and underlines. Kept as recorded, since the painter runs
+    /// once the frame is recorded, when the theme may be another, as one set around part of a frame and set back.</summary>
+    private readonly record struct AreaLook(float FontSize, string? FontFamily, float LineHeight, float CaretWidth, uint Text,
+        uint Selection, float BorderWidth, float FocusRingWidth, float Space)
+    {
+        public static AreaLook Of(Ui ui, float lineHeight)
+        {
+            var theme = ui.Theme;
+            return new AreaLook(theme.FontSize, theme.FontFamily, lineHeight, theme.CaretWidth, theme.Text, theme.TextSelection, theme.BorderWidth,
+                theme.FocusRingWidth, ui.MeasureText(" "));
+        }
+    }
 
     /// <summary>Edits <paramref name="text"/> in place across lines that wrap between words to fit the
     /// field's width. The field grows with its text from <paramref name="minLines"/> to
@@ -133,7 +147,7 @@ public static partial class UiWidgets
         }
 
         var selected = editing && state.HasSelection;
-        var paint = new AreaPaint(ui, shown, selected ? state.SelectionStart : 0, selected ? state.SelectionEnd : 0, shownCaret,
+        var paint = new AreaPaint(ui, AreaLook.Of(ui, lineHeight), shown, selected ? state.SelectionStart : 0, selected ? state.SelectionEnd : 0, shownCaret,
             editing && !state.HasSelection && CaretVisible(ui, state), preedit, state.Caret);
 
         ui.Semantics(fieldId, SemanticRole.TextArea, placeholder, value: text);
@@ -218,57 +232,55 @@ public static partial class UiWidgets
     }
 
     /// <summary>The selection, the composition's underlines and the caret, laid out on the lines the
-    /// text is drawn on: broken at the width the content has this frame.</summary>
+    /// text is drawn on: broken at the width the content has this frame, in the text's look as recorded.</summary>
     private static void PaintArea(UiPainter painter, AreaPaint p)
     {
         var ui = p.Ui;
-        var theme = ui.Theme;
-        var lines = ui.BreakText(p.Shown, painter.Rect.Width);
-        var lineHeight = ui.LineHeight();
+        var look = p.Look;
+        var lines = ui.BreakText(p.Shown, painter.Rect.Width, look.FontSize, family: look.FontFamily);
         if (p.SelectionStart < p.SelectionEnd)
-            PaintRange(painter, ui, p.Shown, lines, p.SelectionStart, p.SelectionEnd, theme.TextSelection, 0f, lineHeight, pastLineEnd: true);
+            PaintRange(painter, ui, look, p.Shown, lines, p.SelectionStart, p.SelectionEnd, look.Selection, 0f, look.LineHeight, pastLineEnd: true);
 
         var blocks = p.Preedit.Blocks;
         if (!p.Preedit.IsEmpty && blocks.Count == 0)
-            Underline(painter, ui, p.Shown, lines, p.PreeditStart, p.PreeditStart + p.Preedit.Text.Length, lineHeight, theme.BorderWidth);
+            Underline(painter, ui, look, p.Shown, lines, p.PreeditStart, p.PreeditStart + p.Preedit.Text.Length, look.BorderWidth);
         for (var b = 0; b < blocks.Count; b++)
         {
             var from = p.PreeditStart + blocks[b].Start;
-            Underline(painter, ui, p.Shown, lines, from, from + blocks[b].Length, lineHeight,
-                b == p.Preedit.FocusedBlock ? theme.FocusRingWidth : theme.BorderWidth);
+            Underline(painter, ui, look, p.Shown, lines, from, from + blocks[b].Length,
+                b == p.Preedit.FocusedBlock ? look.FocusRingWidth : look.BorderWidth);
         }
 
         if (!p.ShowsCaret)
             return;
         var line = lines.LineOf(p.Caret);
-        var x = XInLine(ui, p.Shown, lines, line, p.Caret);
-        painter.FillRect(new UiRect(painter.Rect.X + x, painter.Rect.Y + line * lineHeight, theme.CaretWidth, lineHeight), theme.Text);
+        var x = XInLine(ui, p.Shown, lines, line, p.Caret, look.FontSize, look.FontFamily);
+        painter.FillRect(new UiRect(painter.Rect.X + x, painter.Rect.Y + line * look.LineHeight, look.CaretWidth, look.LineHeight), look.Text);
     }
 
-    private static void Underline(UiPainter painter, Ui ui, string text, TextLines lines, int from, int to, float lineHeight, float thickness) =>
-        PaintRange(painter, ui, text, lines, from, to, ui.Theme.Text, lineHeight - thickness, thickness, pastLineEnd: false);
+    private static void Underline(UiPainter painter, Ui ui, AreaLook look, string text, TextLines lines, int from, int to, float thickness) =>
+        PaintRange(painter, ui, look, text, lines, from, to, look.Text, look.LineHeight - thickness, thickness, pastLineEnd: false);
 
     /// <summary>Fills a band <paramref name="height"/> tall, <paramref name="drop"/> below the top of
     /// each line, under the part of [<paramref name="from"/>, <paramref name="to"/>) on that line. With
     /// <paramref name="pastLineEnd"/>, a range going on past a line's end covers a space beyond it, so
     /// a selected line break shows.</summary>
-    private static void PaintRange(UiPainter painter, Ui ui, string text, TextLines lines, int from, int to, uint color, float drop, float height,
-        bool pastLineEnd)
+    private static void PaintRange(UiPainter painter, Ui ui, AreaLook look, string text, TextLines lines, int from, int to, uint color, float drop,
+        float height, bool pastLineEnd)
     {
         var rect = painter.Rect;
-        var lineHeight = ui.LineHeight();
-        var newline = pastLineEnd ? ui.MeasureText(" ") : 0f;
+        var newline = pastLineEnd ? look.Space : 0f;
         var last = lines.LineOf(to);
         for (var line = lines.LineOf(from); line <= last; line++)
         {
             var start = lines.Start(line);
             var end = start + lines.Length(line);
-            var left = XInLine(ui, text, lines, line, Math.Clamp(from, start, end));
-            var right = XInLine(ui, text, lines, line, Math.Clamp(to, start, end));
+            var left = XInLine(ui, text, lines, line, Math.Clamp(from, start, end), look.FontSize, look.FontFamily);
+            var right = XInLine(ui, text, lines, line, Math.Clamp(to, start, end), look.FontSize, look.FontFamily);
             if (to > end)
                 right += newline;
             if (right > left)
-                painter.FillRect(new UiRect(rect.X + left, rect.Y + line * lineHeight + drop, right - left, height), color);
+                painter.FillRect(new UiRect(rect.X + left, rect.Y + line * look.LineHeight + drop, right - left, height), color);
         }
     }
 
@@ -308,11 +320,12 @@ public static partial class UiWidgets
     }
 
     /// <summary>The x of <paramref name="index"/> from the start of its <paramref name="line"/>, the
-    /// line's text measured on its own as it is drawn.</summary>
-    private static float XInLine(Ui ui, string text, TextLines lines, int line, int index)
+    /// line's text measured on its own as it is drawn: at <paramref name="size"/> in <paramref name="family"/>, or the
+    /// theme's when null.</summary>
+    private static float XInLine(Ui ui, string text, TextLines lines, int line, int index, float? size = null, string? family = null)
     {
         var start = lines.Start(line);
-        return ui.MeasureText(text.AsSpan(start, index - start));
+        return ui.MeasureText(text.AsSpan(start, index - start), size, family: family);
     }
 
     /// <summary>The caret index on <paramref name="line"/> nearest <paramref name="x"/> from its start,

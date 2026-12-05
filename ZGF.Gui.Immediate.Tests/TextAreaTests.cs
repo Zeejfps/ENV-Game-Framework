@@ -192,6 +192,53 @@ public sealed class TextAreaTests
         Assert.Equal("bio", area.Text);
     }
 
+    [Fact]
+    public void The_caret_is_painted_in_the_theme_the_area_was_recorded_under_though_it_is_set_back_after()
+    {
+        // As a part of an app drawn in a theme of its own sets it around that part and back after: the caret is painted
+        // once the frame is recorded, under the theme set back, yet goes where the text it follows was laid out.
+        var inner = UiTheme.Dark with { FontSize = 32f, Text = 0xFF12AB34 };
+        var text = "";
+        var frames = new UiFrames(new DefaultUiState(), new SizedMeasurer(), body: ui =>
+        {
+            var outer = ui.State.Theme;
+            ui.State.Theme = inner;
+            try
+            {
+                using (ui.Screen())
+                    ui.TextArea("area", ref text);
+            }
+            finally
+            {
+                ui.State.Theme = outer;
+            }
+        }) { FrameTime = 1f / 60f };
+        frames.Frame(2);
+        frames.ClickOn(Selector.AtPath("area")).Frame();
+        frames.Type("abcd").Frame();
+
+        var field = frames.RectOf("area");
+        var caret = frames.Canvas.Rects.Single(r => r.Inputs.Style.BackgroundColor == inner.Text).Inputs.Position;
+        Assert.Equal(field.X + inner.FieldPaddingX + 4 * SizedMeasurer.Advance(32f), caret.Left, 0.01f);
+        Assert.Equal(SizedMeasurer.LineHeight(32f), caret.Height, 0.01f);
+        Assert.Equal(inner.CaretWidth, caret.Width, 0.01f);
+    }
+
+    /// <summary>Text as wide and as tall as its size: each character half its size across, each line 1.25 times it.</summary>
+    private sealed class SizedMeasurer : ITextMeasurer
+    {
+        public static float Advance(float size) => size / 2;
+
+        public static float LineHeight(float size) => size * 1.25f;
+
+        public float MeasureTextWidth(ReadOnlySpan<char> text, TextStyle style) => text.Length * Advance(style.FontSize);
+
+        public float MeasureTextPrefix(ReadOnlySpan<char> text, int prefixLength, TextStyle style) =>
+            Math.Clamp(prefixLength, 0, text.Length) * Advance(style.FontSize);
+
+        public float MeasureTextLineHeight(TextStyle style) => LineHeight(style.FontSize);
+    }
+
     private sealed class Area
     {
         private readonly float? _width;
