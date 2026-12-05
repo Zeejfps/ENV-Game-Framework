@@ -451,6 +451,7 @@ public abstract partial class Ui
         _focusGroups.Clear();
         BeginFocusDeclarations();
         BeginGamepad(input);
+        BeginKeyHolds(input);
         BeginIme();
         BeginTitleBar();
         BeginHints();
