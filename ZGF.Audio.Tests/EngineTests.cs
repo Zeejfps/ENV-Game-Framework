@@ -328,18 +328,27 @@ public class ThreadedEngineTests
     }
 
     [Fact]
-    public void With_no_system_output_yet_the_engine_says_so_and_voices_wait()
+    public void On_the_system_output_a_silent_sound_plays_to_its_end_or_without_a_device_waits()
     {
         using var engine = AudioEngine.Start(new AudioEngineOptions());
         var voice = Assert.IsType<PlayResult.Started>(engine.Play(Wav.Open(Wav.Pcm16(8000, 1, new float[800])))).Voice;
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
-        while (engine.Output is not AudioOutputState.NoDevice && DateTime.UtcNow < deadline)
+        while (engine.Output is not AudioOutputState.NoDevice && engine.State(voice) is not VoiceState.Ended
+               && DateTime.UtcNow < deadline)
         {
             Thread.Sleep(10);
             engine.Update();
         }
 
-        Assert.IsType<AudioOutputState.NoDevice>(engine.Output);
-        Assert.IsType<VoiceState.Starting>(engine.State(voice));
+        if (engine.Output is AudioOutputState.NoDevice)
+        {
+            // No output on this platform yet, or none plugged in (CI).
+            Assert.IsType<VoiceState.Starting>(engine.State(voice));
+        }
+        else
+        {
+            Assert.True(OperatingSystem.IsMacOS());
+            Assert.IsType<VoiceState.Ended>(engine.State(voice));
+        }
     }
 }

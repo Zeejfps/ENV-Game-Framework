@@ -112,4 +112,10 @@ internal sealed class MixerCounters
 
     /// <summary>Timeline runs dropped for room.</summary>
     public long HistoryDropped;
+
+    /// <summary>Gaps the output says it played (Core Audio's overload, ALSA's underrun).</summary>
+    public long Discontinuities;
+
+    /// <summary>Times the output's clock jumped: a gap may have been heard, or the stream restarted.</summary>
+    public long ClockJumps;
 }

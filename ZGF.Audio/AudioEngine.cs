@@ -7,7 +7,9 @@ namespace ZGF.Audio;
 /// <summary>What the engine has counted since it started.</summary>
 /// <param name="Starved">Frames a playing voice had nothing ready for when the output asked.</param>
 /// <param name="Clamped">Samples past ±1 the mix clamped.</param>
-public sealed record AudioCounters(long Starved, long Clamped);
+/// <param name="Discontinuities">Gaps the output says it played: certain glitches.</param>
+/// <param name="ClockJumps">Jumps in the output's clock: a glitch may have been heard, or the stream restarted.</param>
+public sealed record AudioCounters(long Starved, long Clamped, long Discontinuities, long ClockJumps);
 
 /// <summary>Plays sounds. Made and used on one thread (the engine's, usually the UI's): every call but
 /// <see cref="Opener"/>'s on it. What is asked (<see cref="Play"/>, <see cref="Pause"/> …) is sent in the next
@@ -23,7 +25,6 @@ public sealed class AudioEngine : IDisposable
 
     /// <summary>The slot of a voice played on a failed engine: it holds none.</summary>
     private const int NoSlot = -1;
-    private const string StuckOutput = "The audio output stopped answering.";
 
     private readonly AudioEngineOptions _options;
     private readonly int _id;
@@ -66,7 +67,7 @@ public sealed class AudioEngine : IDisposable
         _mixer = new Mixer(_channels, _counters);
         _worker = new DecodeWorker(_channels, _mixer.TakeDirty);
         var silent = options.WhenSilent == WhenSilent.RunOn ? new NullOutputs() : null;
-        _control = new OutputControl(_mixer, outputs, silent, options.Time, options.IdleRelease, _outputReports);
+        _control = new OutputControl(_mixer, outputs, silent, options.Time, options.IdleRelease, _outputReports, _counters);
         if (threaded)
         {
             _workerThread = new Thread(RunWorker) { IsBackground = true, Name = "zgf-audio-decode" };
@@ -83,7 +84,7 @@ public sealed class AudioEngine : IDisposable
     public AudioOutputState Output { get; private set; } = new AudioOutputState.Idle();
 
     /// <summary>The counts as of the last <see cref="Update"/>.</summary>
-    public AudioCounters Counters { get; private set; } = new(0, 0);
+    public AudioCounters Counters { get; private set; } = new(0, 0, 0, 0);
 
     /// <summary>Memory voices hold, against <see cref="AudioEngineOptions.BudgetBytes"/>: their rings, decoders and
     /// resamplers, and one resampling table per source rate. A resampler and a table are counted at the most they can
@@ -246,12 +247,13 @@ public sealed class AudioEngine : IDisposable
             Output = OutputState(_outputReports.Front);
         }
 
-        if (_failed == null && Output is AudioOutputState.Failed)
+        if (_failed == null && Output is AudioOutputState.Failed failed)
         {
-            Fail(StuckOutput);
+            Fail(failed.Why);
         }
 
-        Counters = new AudioCounters(Interlocked.Read(ref _counters.Starved), Interlocked.Read(ref _counters.Clamped));
+        Counters = new AudioCounters(Interlocked.Read(ref _counters.Starved), Interlocked.Read(ref _counters.Clamped),
+            Interlocked.Read(ref _counters.Discontinuities), Interlocked.Read(ref _counters.ClockJumps));
         var sent = false;
         var inUse = 0;
         for (var i = 0; i < _slots.Length; i++)

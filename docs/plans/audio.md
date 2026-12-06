@@ -264,15 +264,29 @@ native code would end the process, so one becomes `Failed(why)` and silence.
   freed when it reaches zero, and held by the engine from `RegisterEndpointNotificationCallback` until after
   `UnregisterEndpointNotificationCallback` returns (registration doesn't hold it). Its callbacks only signal the control
   thread on a default render device change, and return at once.
-- **macOS, Core Audio's default output unit** (`kAudioUnitSubType_DefaultOutput`, which follows the system's default).
-  On the control thread: stream format on the **input** scope, element 0, linear PCM float, packed, interleaved, 2
-  channels, 48 kHz (the unit converts); `kAudioUnitProperty_MaximumFramesPerSlice` read and the mixer's scratch
-  allocated for it; render callback set; `AudioUnitInitialize`, `AudioOutputUnitStart`. The callback renders whatever
-  frame count it is asked for up to that maximum (more: silence, counted). Property listeners (default device, stream
-  format, buffer size) signal the control thread, which re-reads latency and the maximum and, if they grew, hands the
-  mixer over to a fresh unit. Reached through `AudioToolbox` and `CoreAudio` by their paths in
-  `/System/Library/Frameworks`, as `MacOsWindowPlatform` reaches `libobjc`. Output needs no permission or entitlement
-  (only input would).
+- **macOS, Core Audio's default output unit** (`kAudioUnitSubType_DefaultOutput`, which follows the system's default;
+  `Output/CoreAudio/`). On the control thread: the unit's current device, its nominal rate (8 to 192 kHz, else 48 kHz),
+  its latency in frames (the device's latency, safety offset and buffer, and its first output stream's latency) and
+  name; stream format on the **input** scope, element 0, linear PCM float, packed, interleaved, 2 channels, **at the
+  device's own rate**, so the unit converts only channels and our resampler is the only one; render callback set;
+  `AudioUnitInitialize`; listeners added; then, once the mixer is attached and the gate open, `AudioOutputUnitStart`,
+  and the latency read again (starting may change the device's buffer). The callback renders whatever frame count it
+  is asked for straight into Core Audio's buffer (the mixer needs no scratch of its own), only as many as the buffer
+  holds; a buffer list that isn't one interleaved stereo buffer is silence, flagged as such. What is heard is what was
+  rendered less the latency. Listeners (the system's default output device; the device's nominal rate and whether it
+  is alive) make the output lost, and the control thread opens a fresh one, which the hand-over continues from where
+  each voice was heard; the device's processor overload is counted (`Discontinuities`), and a jump in the callback's
+  sample time too (`ClockJumps`). The listeners write only to a small block of native memory, never freed (Core Audio
+  doesn't say when a removed listener has finished running), so a late one never touches freed memory. Closing
+  unlistens, stops, uninitializes and disposes on a thread of its own: a call that never returns (`coreaudiod` hung) is
+  abandoned after 2 s, and the handle the callback finds the output by is then never freed, so a late callback finds a
+  shut gate and plays silence. A unit that won't start is closed and tried again after the usual wait, not at once.
+  Reached through `AudioToolbox`, `CoreAudio` and `CoreFoundation` by their paths in `/System/Library/Frameworks`, as
+  `MacOsWindowPlatform` reaches `libobjc`, every argument blittable. Output needs no permission or entitlement (only
+  input would).
+- **Any output's callback** renders through the `Renderer`, which never throws: an exception from the mix becomes
+  silence and a fault the control thread sees, and it fails the engine with that reason (`Failed(why)`), as a render
+  stuck in the gate does. Out of the callback it would escape into native code and end the process.
 - **Linux, PulseAudio else ALSA.** `libpulse-simple.so.0`: `pa_simple_new` (float32le, stereo, 48 kHz, a 40 ms target
   length); `pa_simple_write` on our thread, the only thread that touches the handle. Its calls can block on a server
   that stops answering, so the gate and the deadline (above) are what bound shutdown: the loop renders only through
@@ -306,7 +320,7 @@ counted is kept apart, and named for what it shows, not more:
   in Core Audio's sample times (which may be a restart); **clock anomalies**: WASAPI's `IAudioClock` position unmoved
   across three wakes in a row while QPC moved three periods or more, not counted in a stream's first 100 ms (the API
   allows equal readings and a start at zero, and a clock that moves proves nothing either).
-- **Render time** per call, as a histogram.
+- **Render time** per call, as a histogram (not built yet: step 2 counts gaps and clock jumps only).
 
 Every baseline restarts when the stream does. Pulse reports none of these. Checked by hand: a sound previewing while
 the app decodes pictures and forces full collections; only the confirmed counts and starvation decide whether

@@ -33,10 +33,18 @@ internal interface IOutput
 
     TimeSpan Latency { get; }
 
-    /// <summary>Whether the device went away; any thread may ask.</summary>
+    /// <summary>Whether the device went away, or changed so that it must be opened again; any thread may ask.</summary>
     bool Lost { get; }
 
-    void Start();
+    /// <summary>Gaps it says it played since it opened (<see cref="MixerCounters.Discontinuities"/>).</summary>
+    long Discontinuities { get; }
+
+    /// <summary>Jumps in its clock since it opened (<see cref="MixerCounters.ClockJumps"/>).</summary>
+    long ClockJumps { get; }
+
+    /// <summary>Starts rendering; why it couldn't, or null. One that couldn't is closed and tried again later, as a
+    /// device that wouldn't open is.</summary>
+    string? Start();
 
     /// <summary>Stops and lets the device go. Only once the gate is closed; may leak what doesn't let go in time, never
     /// frees it while in use.</summary>
@@ -73,10 +81,15 @@ internal sealed class NullOutput(Renderer renderer, int rate) : IOutput
 
     public bool Lost => false;
 
-    public void Start()
+    public long Discontinuities => 0;
+
+    public long ClockJumps => 0;
+
+    public string? Start()
     {
         _thread = new Thread(Run) { IsBackground = true, Name = "zgf-audio-null" };
         _thread.Start();
+        return null;
     }
 
     public void Close()

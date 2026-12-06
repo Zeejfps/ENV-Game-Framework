@@ -171,6 +171,10 @@ internal sealed class ScriptedOutput(Renderer renderer, int rate, int latency) :
 
     public bool Lost { get; set; }
 
+    public long Discontinuities { get; set; }
+
+    public long ClockJumps { get; set; }
+
     public bool Started { get; private set; }
 
     public bool Closed { get; private set; }
@@ -182,7 +186,11 @@ internal sealed class ScriptedOutput(Renderer renderer, int rate, int latency) :
     /// is heard.</summary>
     public long Heard => Rendered >= latency ? Rendered - latency : -1;
 
-    public void Start() => Started = true;
+    public string? Start()
+    {
+        Started = true;
+        return null;
+    }
 
     public void Close() => Closed = true;
 

@@ -36,7 +36,11 @@ internal sealed class OutputControl
     private readonly TimeProvider _time;
     private readonly TimeSpan _idleRelease;
     private readonly TripleBuffer<OutputReport> _reports;
+    private readonly MixerCounters _counters;
     private IOutput? _output;
+    private Renderer? _renderer;
+    private long _discontinuitiesSeen;
+    private long _clockJumpsSeen;
 
     /// <summary>The gate of <see cref="_output"/>: each output gets its own, and one whose output is gone stays shut, so a
     /// late call from an old output never reaches the mixer again.</summary>
@@ -47,8 +51,9 @@ internal sealed class OutputControl
     private bool _failed;
 
     public OutputControl(Mixer mixer, IOutputs outputs, IOutputs? silent, TimeProvider time, TimeSpan idleRelease,
-        TripleBuffer<OutputReport> reports)
+        TripleBuffer<OutputReport> reports, MixerCounters counters)
     {
+        _counters = counters;
         _mixer = mixer;
         _outputs = outputs;
         _silent = silent;
@@ -66,6 +71,23 @@ internal sealed class OutputControl
         }
 
         var now = _time.GetUtcNow();
+        if (_output != null)
+        {
+            Count(_output);
+        }
+
+        if (_output != null && _renderer!.Fault != null)
+        {
+            var why = _renderer.Fault;
+            if (Close())
+            {
+                _failed = true;
+                Publish(OutputKind.Failed, why: why);
+            }
+
+            return;
+        }
+
         if (_output != null && _output.Lost)
         {
             if (!Close())
@@ -130,9 +152,23 @@ internal sealed class OutputControl
             case OutputOpen.Opened opened:
                 _output = opened.Output;
                 _gate = gate;
+                _renderer = renderer;
+                _discontinuitiesSeen = 0;
+                _clockJumpsSeen = 0;
                 _mixer.Attach(_output.Rate);
                 gate.Open();
-                _output.Start();
+                var notStarted = _output.Start();
+                if (notStarted != null)
+                {
+                    if (Close())
+                    {
+                        _retryAt = now + RetryAfter;
+                        Publish(OutputKind.NoDevice, why: notStarted);
+                    }
+
+                    break;
+                }
+
                 _quietSince = now;
                 Publish(OutputKind.Running, _output.Device, _output.Rate, _output.Latency);
                 break;
@@ -162,9 +198,22 @@ internal sealed class OutputControl
         }
 
         output.Close();
+        Count(output);
         _output = null;
         _gate = null;
+        _renderer = null;
         return true;
+    }
+
+    /// <summary>Adds what <paramref name="output"/> counted since last asked to the engine's counts.</summary>
+    private void Count(IOutput output)
+    {
+        var discontinuities = output.Discontinuities;
+        var jumps = output.ClockJumps;
+        Interlocked.Add(ref _counters.Discontinuities, discontinuities - _discontinuitiesSeen);
+        Interlocked.Add(ref _counters.ClockJumps, jumps - _clockJumpsSeen);
+        _discontinuitiesSeen = discontinuities;
+        _clockJumpsSeen = jumps;
     }
 
     private void Publish(OutputKind kind, string? device = null, int rate = 0, TimeSpan latency = default,

@@ -1,0 +1,259 @@
+using System.Runtime.InteropServices;
+using ZGF.Audio.Output.CoreAudio;
+using static ZGF.Audio.Output.CoreAudio.CoreAudioNative;
+
+namespace ZGF.Audio.Tests;
+
+/// <summary>Core Audio as a test scripts it: what each call answers, a log of the calls and the thread each came on,
+/// and the device's callback, which the test pulls through the very function pointer the output registered.</summary>
+internal sealed unsafe class FakeCoreAudio : ICoreAudioCalls
+{
+    private readonly Lock _lock = new();
+    private readonly List<(uint Object, uint Selector, nint Proc, nint Data)> _listeners = [];
+    private nint _render;
+    private nint _refCon;
+    private nint _nextUnit = 100;
+    private double _sampleTime;
+
+    public int NewStatus;
+    public uint Device = 7;
+    public int RateStatus;
+    public double Rate = 48_000;
+    public int Latency;
+    public string Name = "Fake Speakers";
+    public int InitializeStatus;
+    public int StartStatus;
+
+    /// <summary>While set, a stop waits for it: Core Audio's daemon not answering.</summary>
+    public ManualResetEventSlim? HoldStop;
+
+    public List<string> Log { get; } = [];
+
+    /// <summary>The thread each teardown call came on.</summary>
+    public List<string?> TeardownThreads { get; } = [];
+
+    public uint LastFlags { get; private set; }
+
+    /// <summary>The render callback and its context as last registered, kept after the unit is gone: a callback
+    /// Core Audio makes late.</summary>
+    public (nint Proc, nint RefCon) Callback => (_render, _refCon);
+
+    public int Listening
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _listeners.Count;
+            }
+        }
+    }
+
+    private void Say(string call)
+    {
+        lock (_lock)
+        {
+            Log.Add(call);
+        }
+    }
+
+    public int NewDefaultOutput(out nint unit)
+    {
+        Say("New");
+        unit = NewStatus == 0 ? _nextUnit++ : 0;
+        return NewStatus;
+    }
+
+    public int CurrentDevice(nint unit, out uint device)
+    {
+        Say("CurrentDevice");
+        device = Device;
+        return 0;
+    }
+
+    public int NominalRate(uint device, out double rate)
+    {
+        Say("NominalRate");
+        rate = Rate;
+        return RateStatus;
+    }
+
+    public int LatencyFrames(uint device, out int frames)
+    {
+        Say("Latency");
+        frames = Latency;
+        return 0;
+    }
+
+    public string DeviceName(uint device)
+    {
+        Say("Name");
+        return Name;
+    }
+
+    public int SetFormat(nint unit, int rate)
+    {
+        Say($"SetFormat {rate}");
+        return 0;
+    }
+
+    public int SetRenderCallback(nint unit, delegate* unmanaged<nint, uint*, TimeStamp*, uint, uint, BufferList*, int> proc,
+        nint refCon)
+    {
+        Say("SetRenderCallback");
+        _render = (nint)proc;
+        _refCon = refCon;
+        _sampleTime = 0;
+        return 0;
+    }
+
+    public int Initialize(nint unit)
+    {
+        Say("Initialize");
+        return InitializeStatus;
+    }
+
+    public int Start(nint unit)
+    {
+        Say("Start");
+        return StartStatus;
+    }
+
+    public int Stop(nint unit)
+    {
+        Teardown("Stop");
+        HoldStop?.Wait();
+        return 0;
+    }
+
+    public int Uninitialize(nint unit)
+    {
+        Teardown("Uninitialize");
+        return 0;
+    }
+
+    public int Dispose(nint unit)
+    {
+        Teardown("Dispose");
+        return 0;
+    }
+
+    public int Listen(uint objectId, uint selector, delegate* unmanaged<uint, uint, PropertyAddress*, nint, int> proc,
+        nint clientData)
+    {
+        Say($"Listen {Code(selector)}");
+        lock (_lock)
+        {
+            _listeners.Add((objectId, selector, (nint)proc, clientData));
+        }
+
+        return 0;
+    }
+
+    public int Unlisten(uint objectId, uint selector, delegate* unmanaged<uint, uint, PropertyAddress*, nint, int> proc,
+        nint clientData)
+    {
+        Teardown($"Unlisten {Code(selector)}");
+        lock (_lock)
+        {
+            _listeners.RemoveAll(l => l.Object == objectId && l.Selector == selector && l.Data == clientData);
+        }
+
+        return 0;
+    }
+
+    private void Teardown(string call)
+    {
+        lock (_lock)
+        {
+            Log.Add(call);
+            TeardownThreads.Add(Thread.CurrentThread.Name);
+        }
+    }
+
+    /// <summary>Tells every listener for <paramref name="selector"/> that it changed, as Core Audio's notification thread
+    /// would.</summary>
+    public void Change(uint selector)
+    {
+        List<(uint Object, uint Selector, nint Proc, nint Data)> listeners;
+        lock (_lock)
+        {
+            listeners = _listeners.FindAll(l => l.Selector == selector);
+        }
+
+        foreach (var listener in listeners)
+        {
+            var address = new PropertyAddress(selector, ObjectScopeGlobal);
+            ((delegate* unmanaged<uint, uint, PropertyAddress*, nint, int>)listener.Proc)(listener.Object, 1, &address,
+                listener.Data);
+        }
+    }
+
+    /// <summary>Asks the callback for <paramref name="frames"/> into an interleaved stereo buffer of
+    /// <paramref name="bufferFrames"/> (default: as many), with sample times running on unless
+    /// <paramref name="skip"/> jumps them.</summary>
+    public float[] Pull(int frames, int? bufferFrames = null, double skip = 0)
+    {
+        var size = bufferFrames ?? frames;
+        // Guard samples past the buffer, which nothing may touch.
+        var memory = new float[size * 2 + 8];
+        Array.Fill(memory, 9f);
+        fixed (float* samples = memory)
+        {
+            var list = new BufferList
+            {
+                NumberBuffers = 1,
+                First = new AudioBuffer { NumberChannels = 2, DataByteSize = (uint)(size * 2 * sizeof(float)), Data = samples },
+            };
+            Call(frames, &list, skip);
+        }
+
+        for (var i = size * 2; i < memory.Length; i++)
+        {
+            Assert.Equal(9f, memory[i]);
+        }
+
+        return memory[..(size * 2)];
+    }
+
+    /// <summary>Asks the callback for <paramref name="frames"/> into two mono buffers, which it must not render into.</summary>
+    public (float[] Left, float[] Right) PullPlanar(int frames)
+    {
+        var left = new float[frames];
+        var right = new float[frames];
+        Array.Fill(left, 9f);
+        Array.Fill(right, 9f);
+        var list = (BufferList*)NativeMemory.Alloc((nuint)(sizeof(BufferList) + sizeof(AudioBuffer)));
+        try
+        {
+            fixed (float* l = left, r = right)
+            {
+                list->NumberBuffers = 2;
+                var buffers = &list->First;
+                buffers[0] = new AudioBuffer { NumberChannels = 1, DataByteSize = (uint)(frames * sizeof(float)), Data = l };
+                buffers[1] = new AudioBuffer { NumberChannels = 1, DataByteSize = (uint)(frames * sizeof(float)), Data = r };
+                Call(frames, list, 0);
+            }
+        }
+        finally
+        {
+            NativeMemory.Free(list);
+        }
+
+        return (left, right);
+    }
+
+    private void Call(int frames, BufferList* list, double skip)
+    {
+        _sampleTime += skip;
+        var time = new TimeStamp { SampleTime = _sampleTime, Flags = TimeStampSampleTimeValid };
+        uint flags = 0;
+        var render = (delegate* unmanaged<nint, uint*, TimeStamp*, uint, uint, BufferList*, int>)_render;
+        Assert.Equal(0, render(_refCon, &flags, &time, 0, (uint)frames, list));
+        _sampleTime += frames;
+        LastFlags = flags;
+    }
+
+    private static string Code(uint selector) =>
+        new([(char)(selector >> 24), (char)((selector >> 16) & 0xFF), (char)((selector >> 8) & 0xFF), (char)(selector & 0xFF)]);
+}
