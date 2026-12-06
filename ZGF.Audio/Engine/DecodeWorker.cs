@@ -18,6 +18,7 @@ internal sealed class DecodeWorker
     private readonly float[] _read = new float[Block.MostFrames * MostChannels];
     private readonly float[] _stereo = new float[Block.MostFrames * 2];
     private readonly Dictionary<(int From, int To), ResampleTable> _tables = new();
+    private int _generation = 1;
 
     public DecodeWorker(VoiceChannel[] channels, Func<long> takeDirty)
     {
@@ -93,6 +94,11 @@ internal sealed class DecodeWorker
             voice.Decoder = setup.Source.NewDecoder();
         }
 
+        if (ask.Generation > _generation)
+        {
+            Retire(ask.Generation, ask.Rate);
+        }
+
         var source = voice.Setup!.Source;
         if (voice.Resampler == null || voice.Rate != ask.Rate)
         {
@@ -116,6 +122,9 @@ internal sealed class DecodeWorker
     /// <summary>Tables built and held now.</summary>
     internal int TablesHeld => _tables.Count;
 
+    /// <summary>The most tables it ever held at once.</summary>
+    internal int MostTablesHeld { get; private set; }
+
     /// <summary>Lets go of every voice, as the engine is disposed and this thread has stopped.</summary>
     public void ReleaseAll()
     {
@@ -125,6 +134,25 @@ internal sealed class DecodeWorker
         }
 
         _tables.Clear();
+    }
+
+    /// <summary>The output's rate moved on: every resampler for another rate is let go now, before any for the new rate
+    /// is built (their blocks would be dropped anyway), so the old tables go before the new ones come and no more are
+    /// held at once than voices at one rate need. Each voice builds its new resampler as its own ask arrives.</summary>
+    private void Retire(int generation, int rate)
+    {
+        _generation = generation;
+        foreach (var voice in _voices)
+        {
+            if (voice.Setup != null && voice.Rate != rate)
+            {
+                voice.Resampler = null;
+                voice.Rate = 0;
+                voice.Finished = true;
+            }
+        }
+
+        DropUnusedTables();
     }
 
     private void Release(WorkVoice voice)
@@ -254,6 +282,7 @@ internal sealed class DecodeWorker
         {
             table = ResampleTable.Build(from, to);
             _tables[(from, to)] = table;
+            MostTablesHeld = Math.Max(MostTablesHeld, _tables.Count);
         }
 
         return table;

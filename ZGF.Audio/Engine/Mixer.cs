@@ -37,8 +37,8 @@ internal sealed class Mixer
     /// <summary>Moves on whenever <see cref="Rate"/> does; blocks of another generation are never played.</summary>
     public int Generation { get; private set; } = 1;
 
-    /// <summary>How many voices need an output: playing, fading, or with a tail still to be heard (a settled pause
-    /// doesn't); any thread may read it.</summary>
+    /// <summary>How many voices need an output: playing, fading, or with anything mixed still to be heard (a pause
+    /// whose fade was heard doesn't); any thread may read it.</summary>
     public int Active => Volatile.Read(ref _active);
 
     /// <summary>The worker's mailbox bits: which slots' asks are new.</summary>
@@ -142,7 +142,7 @@ internal sealed class Mixer
                 Publish(slot, voice, channel);
             }
 
-            if (!voice.Done && voice.NeedsOutput)
+            if (!voice.Done && (voice.NeedsOutput || voice.LastOut > _lastHeard))
             {
                 active++;
             }
@@ -261,17 +261,19 @@ internal sealed class Mixer
             voice.Envelope.Set(0f);
         }
 
-        if (EndIfNothingToPlay(slot, voice))
+        // Detached, an epoch that was rendered may not have been heard, and plays again from where it was heard when an
+        // output comes; only one nothing of which was rendered ends here.
+        if (EndIfNothingToPlay(slot, voice, evenIfRendered: false))
         {
             Finish(slot, voice, Terminal.Ended, null);
         }
     }
 
-    /// <summary>An epoch nothing of which was rendered, whose first block is its end (an empty sound, a seek to the end)
-    /// drains, playing or not; one whose first block failed fails. Whether it began draining.</summary>
-    private bool EndIfNothingToPlay(int slot, MixVoice voice)
+    /// <summary>A voice whose next block is its end (an empty sound, a seek to the end, a pause just as it ran out)
+    /// drains, playing or not; one whose next block failed fails. Whether it began draining.</summary>
+    private bool EndIfNothingToPlay(int slot, MixVoice voice, bool evenIfRendered)
     {
-        if (voice.FirstOut >= 0 || voice.Draining)
+        if ((voice.FirstOut >= 0 && !evenIfRendered) || voice.Draining)
         {
             return false;
         }
@@ -328,7 +330,8 @@ internal sealed class Mixer
 
                 if (!voice.WantPlay)
                 {
-                    EndIfNothingToPlay(slot, voice);
+                    // Paused just as the sound ran out: nothing is left to resume, so it ends once heard.
+                    EndIfNothingToPlay(slot, voice, evenIfRendered: true);
                     return;
                 }
             }

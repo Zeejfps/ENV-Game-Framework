@@ -13,6 +13,7 @@ internal sealed class Timeline
     private readonly long[] _den;
     private int _first;
     private int _size;
+    private bool _dropped;
 
     public Timeline(int capacity)
     {
@@ -50,6 +51,7 @@ internal sealed class Timeline
             _first = (_first + 1) % Capacity;
             _size--;
             dropped = true;
+            _dropped = true;
         }
 
         var at = (_first + _size) % Capacity;
@@ -64,7 +66,8 @@ internal sealed class Timeline
 
     /// <summary>The source position, in ticks of 1/<paramref name="den"/> frame, heard at output frame
     /// <paramref name="outFrame"/>: within a run, where it was; after one (a pause, a starved buffer), where it stopped;
-    /// −1 before the oldest run kept.</summary>
+    /// before the oldest run kept, that run's start if older ones were dropped (the oldest held), else −1 (nothing of
+    /// the epoch was heard).</summary>
     public long PositionAt(long outFrame, out long den)
     {
         for (var i = _size - 1; i >= 0; i--)
@@ -78,6 +81,12 @@ internal sealed class Timeline
             }
         }
 
+        if (_dropped && _size > 0)
+        {
+            den = _den[_first];
+            return _position[_first];
+        }
+
         den = 1;
         return -1;
     }
@@ -86,6 +95,7 @@ internal sealed class Timeline
     {
         _first = 0;
         _size = 0;
+        _dropped = false;
     }
 }
 

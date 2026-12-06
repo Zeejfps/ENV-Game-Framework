@@ -99,12 +99,15 @@ public class TimelineTests
     }
 
     [Fact]
-    public void The_oldest_run_is_dropped_for_room()
+    public void The_oldest_run_is_dropped_for_room_and_older_times_read_the_oldest_held()
     {
         var timeline = new Timeline(2);
         Assert.False(timeline.Add(0, 1, 0, 1, 1));
-        Assert.False(timeline.Add(5, 1, 0, 1, 1));
-        Assert.True(timeline.Add(10, 1, 0, 1, 1));
+        Assert.False(timeline.Add(5, 1, 50, 1, 1));
+        Assert.True(timeline.Add(10, 1, 100, 1, 1));
+        Assert.Equal(50, timeline.PositionAt(2, out _));
+        timeline.Clear();
+        timeline.Add(10, 1, 100, 1, 1);
         Assert.Equal(-1, timeline.PositionAt(2, out _));
     }
 }

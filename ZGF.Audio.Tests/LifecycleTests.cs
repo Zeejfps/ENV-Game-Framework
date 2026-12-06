@@ -262,6 +262,85 @@ public class LifecycleTests
     }
 
     [Fact]
+    public void Moving_to_a_new_rate_never_holds_more_than_eight_tables_at_once()
+    {
+        using var rig = new Rig(new ScriptedOutputs().Then(48_000).Then(96_000));
+        int[] rates = [8_000, 11_025, 16_000, 22_050, 24_000, 32_000, 44_100, 88_200];
+        foreach (var rate in rates.Concat(rates))
+        {
+            rig.Play(Ramp(96_000, rate), new PlayOptions { Loop = true });
+        }
+
+        rig.Settle();
+        rig.Pull(1024);
+        rig.Output.Lost = true;
+        rig.Settle();
+        rig.Pull(1024);
+        Assert.Equal(8, rig.Engine.Worker.TablesHeld);
+        Assert.Equal(8, rig.Engine.Worker.MostTablesHeld);
+    }
+
+    [Fact]
+    public void A_pause_whose_fade_is_not_yet_heard_keeps_the_device()
+    {
+        var time = new ManualTime();
+        using var rig = new Rig(new ScriptedOutputs().Then(48_000, latency: 2048).Then(48_000),
+            new AudioEngineOptions { Time = time, IdleRelease = TimeSpan.Zero });
+        var voice = rig.Play(Ramp(96_000));
+        rig.Settle();
+        rig.Pull(4096);
+        rig.Engine.Pause(voice);
+        rig.Pull(512);
+        var first = rig.Output;
+        rig.Settle();
+        Assert.False(first.Closed);
+        rig.Pull(2048);
+        rig.Pull(256);
+        rig.Settle();
+        Assert.True(first.Closed);
+        // Paused where the fade was heard to end: 4096 − 2048 heard when it paused, and the fade's 240 frames on from the
+        // frame it began at (4096, mixed then).
+        Assert.Equal(SampleRate.Of(48_000).Duration(4096 + 240), Assert.IsType<VoiceState.Paused>(rig.Engine.State(voice)).At);
+    }
+
+    [Fact]
+    public void A_pause_just_as_a_sound_runs_out_ends_it()
+    {
+        using var rig = new Rig(new ScriptedOutputs().Then(48_000));
+        var voice = rig.Play(Ramp(1024));
+        rig.Settle();
+        rig.Pull(784, chunk: 784);
+        rig.Engine.Pause(voice);
+        rig.Pull(512);
+        rig.Pull(256);
+        Assert.IsType<VoiceState.Ended>(rig.Engine.State(voice));
+    }
+
+    [Fact]
+    public void A_hand_over_past_a_full_history_plays_on_from_the_oldest_place_held()
+    {
+        using var rig = new Rig(new ScriptedOutputs().Then(8_000, latency: 6_000).Then(8_000));
+        var voice = rig.Play(Wav.Open(Wav.Float32(8_000, 2, Wav.Ramp(80_000))));
+        rig.Settle();
+        rig.Pull(4000);
+        // Pauses and resumes, each a gap in what is heard, until the history (2 s at 8 kHz in blocks, + 32: 47 runs)
+        // drops its oldest; the output hears 6000 frames late, before all of them.
+        for (var i = 0; i < 60; i++)
+        {
+            rig.Engine.Pause(voice);
+            rig.Pull(64, chunk: 64);
+            rig.Engine.Resume(voice);
+            rig.Pull(64, chunk: 64);
+        }
+
+        rig.Output.Lost = true;
+        rig.Settle();
+        rig.Pull(2048);
+        var playing = Assert.IsType<VoiceState.Playing>(rig.Engine.State(voice));
+        Assert.True(playing.Heard > TimeSpan.FromSeconds(0.3), $"heard {playing.Heard}");
+    }
+
+    [Fact]
     public void A_rate_change_is_counted_even_when_its_output_is_gone_by_the_next_update()
     {
         using var rig = new Rig(new ScriptedOutputs().Then(48_000).Then(8_000).ThenNoDevice());
