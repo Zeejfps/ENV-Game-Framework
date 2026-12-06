@@ -575,7 +575,9 @@ public abstract partial class Ui
     /// <summary>
     /// An <see cref="Id(string)"/> scope whose widget state outlives the frames in which its content
     /// is not recorded, for as long as <see cref="KeepState"/> is called with the same id instead —
-    /// the content of a hidden tab keeps its scroll offsets, carets and expanded rows.
+    /// the content of a hidden tab keeps its scroll offsets, carets, expanded rows and the stop each of
+    /// its focus groups last had focus on. Widgets inside get ids of their own, which
+    /// <see cref="UniqueId(int)"/> with this scope's id finds from outside.
     /// </summary>
     public Scope StateScope(string id)
     {

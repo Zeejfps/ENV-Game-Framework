@@ -251,6 +251,51 @@ public sealed class FocusDirectionTests
         Assert.Equal("1:1", _focused);
     }
 
+    [Theory]
+    [InlineData(true, "tab:1")]
+    [InlineData(false, "tab:0")]
+    public void A_group_in_a_state_scope_hidden_past_its_memory_s_lifetime_remembers_only_while_kept(bool kept, string landing)
+    {
+        var shown = true;
+        var group = 0;
+        var second = 0;
+        _stops.AddRange([new("outside", 0f, 0f)]);
+        _extra = ui =>
+        {
+            if (!shown)
+            {
+                if (kept) ui.KeepState("tab-state");
+                return;
+            }
+
+            group = ui.GetId("tab");
+            using (ui.UniqueId(ui.GetId("tab-state")))
+                second = ui.GetId("tab:1");
+            using (ui.StateScope("tab-state"))
+            using (ui.FocusGroup(group))
+            {
+                Place(ui, new PlacedStop("tab:0", 100f, 100f));
+                Place(ui, new PlacedStop("tab:1", 200f, 100f));
+            }
+        };
+        EnterAt("outside");
+        _frames.Frame(ui => ui.FocusOnto(second));
+        _frames.Frame(2);
+        Assert.Equal("tab:1", _focused);
+        _frames.Frame(ui => ui.FocusOnto(ui.GetId("outside")));
+        _frames.Frame(2);
+        Assert.Equal("outside", _focused);
+
+        shown = false;
+        _frames.Frame(1500);
+        shown = true;
+        _frames.Frame();
+        _frames.Frame(ui => ui.FocusInto(group));
+        _frames.Frame(2);
+
+        Assert.Equal(landing, _focused);
+    }
+
     [Fact]
     public void Focus_into_a_group_not_remembering_lands_on_its_first_stop_shown_whole()
     {

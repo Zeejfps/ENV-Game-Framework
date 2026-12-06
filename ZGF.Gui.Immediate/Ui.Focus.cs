@@ -75,9 +75,10 @@ public abstract partial class Ui
     private static FocusText TextOf(bool takesText, bool padEnters) =>
         !takesText ? FocusText.None : padEnters ? FocusText.KeysUnlessPadEnters : FocusText.Keys;
 
-    /// <summary>The stop last focused in a <see cref="FocusGroup(int)"/>, 0 for none yet, and the frame the group
-    /// was last recorded in, for dropping it once unused.</summary>
-    private readonly record struct FocusGroupMemory(int Stop, long Seen);
+    /// <summary>The stop last focused in a <see cref="FocusGroup(int)"/>, 0 for none yet, the frame the group
+    /// was last recorded in, for dropping it once unused, and the <see cref="StateScope"/> it was recorded in, 0 for
+    /// none, which keeps it while kept.</summary>
+    private readonly record struct FocusGroupMemory(int Stop, long Seen, int Owner);
 
     /// <summary>Where a <see cref="FocusGroup(int)"/> was recorded this frame: the group it is in, or 0, the input
     /// <see cref="Layer"/> it is in, or 0, and how it orders its stops. The same every time it is recorded in a
@@ -164,7 +165,8 @@ public abstract partial class Ui
     /// A scope whose <see cref="TabStop"/>s are one group, such as a row of cards: focus moved into it by direction
     /// from outside it lands on the stop last focused in it, while that is still recorded, rather than on the
     /// nearest, so going up and down past rows keeps each row's place. Only the innermost group a stop is recorded
-    /// in counts. What a group remembers is dropped once it goes unrecorded for about a thousand frames.
+    /// in counts. What a group remembers is dropped once it goes unrecorded for about a thousand frames, unless it
+    /// is recorded inside a <see cref="StateScope"/> that is kept, as a hidden tab's widget state is.
     /// </summary>
     public Scope FocusGroup(int id) => FocusGroup(id, FocusOrder.None);
 
@@ -202,9 +204,10 @@ public abstract partial class Ui
                     $"Ordered focus group {id} is recorded inside ordered focus group {OrderedAround(shape.Parent, shape.Layer)}; ordered groups do not nest.");
             _focusGroupShapes[id] = shape;
         }
+        var owner = _stateOwners.Count > 0 ? _stateOwners.Peek() : 0;
         _focusGroupMemory[id] = _focusGroupMemory.TryGetValue(id, out var memory)
-            ? memory with { Seen = _frame }
-            : new FocusGroupMemory(0, _frame);
+            ? memory with { Seen = _frame, Owner = owner }
+            : new FocusGroupMemory(0, _frame, owner);
         _focusGroups.Push(id);
         return BeginScope(ScopeKind.FocusGroup);
     }
@@ -839,7 +842,7 @@ public abstract partial class Ui
         _expiredStates.Clear();
         foreach (var (id, memory) in _focusGroupMemory)
         {
-            if (_frame - memory.Seen > StateLifetimeFrames)
+            if (_frame - memory.Seen > StateLifetimeFrames && (memory.Owner == 0 || !_keptStates.ContainsKey(memory.Owner)))
                 _expiredStates.Add(id);
         }
         foreach (var id in _expiredStates)
