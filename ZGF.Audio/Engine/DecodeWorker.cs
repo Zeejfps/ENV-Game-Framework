@@ -98,6 +98,12 @@ internal sealed class DecodeWorker
         {
             Retire(ask.Generation, ask.Rate);
         }
+        else if (ask.Generation < _generation)
+        {
+            // Asked before the output's rate moved on: the mixer asks every voice again for the new generation, and
+            // building for the old one would bring back a table just retired.
+            return;
+        }
 
         var source = voice.Setup!.Source;
         if (voice.Resampler == null || voice.Rate != ask.Rate)

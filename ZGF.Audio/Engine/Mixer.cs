@@ -261,9 +261,10 @@ internal sealed class Mixer
             voice.Envelope.Set(0f);
         }
 
-        // Detached, an epoch that was rendered may not have been heard, and plays again from where it was heard when an
-        // output comes; only one nothing of which was rendered ends here.
-        if (EndIfNothingToPlay(slot, voice, evenIfRendered: false))
+        // Detached, an epoch that was rendered and not all heard plays again from where it was heard when an output comes;
+        // one nothing of which was rendered, or all of which was heard, ends here if nothing of it is left.
+        var allHeard = voice.LastOut >= 0 && voice.LastOut <= _lastHeard;
+        if (EndIfNothingToPlay(slot, voice, evenIfRendered: allHeard))
         {
             Finish(slot, voice, Terminal.Ended, null);
         }

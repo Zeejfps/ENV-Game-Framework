@@ -80,6 +80,54 @@ public class TripleBufferTests
     }
 }
 
+public class DecodeWorkerTests
+{
+    [Fact]
+    public void Asks_from_before_a_rate_change_build_nothing()
+    {
+        int[] rates = [8_000, 11_025, 16_000, 22_050, 24_000, 32_000, 44_100, 88_200];
+        var channels = Enumerable.Range(0, 16).Select(_ => new VoiceChannel()).ToArray();
+        long dirty = 0;
+        var worker = new DecodeWorker(channels, () => Interlocked.Exchange(ref dirty, 0));
+        void Ask(int slot, int epoch, int generation, int rate)
+        {
+            ref var ask = ref channels[slot].Asks.Back;
+            ask = new Ask { Play = 1, Epoch = epoch, Generation = generation, Rate = rate, From = 0 };
+            channels[slot].Asks.Publish();
+            dirty |= 1L << slot;
+        }
+
+        for (var slot = 0; slot < 16; slot++)
+        {
+            var source = Wav.Open(Wav.Float32(rates[slot % 8], 2, Wav.Ramp(48_000)));
+            channels[slot].Setup = new VoiceSetup(1, source, new Ring(4), Loop: true, StartAt: 0, SeekBase: 0);
+            Ask(slot, 1, 1, 48_000);
+        }
+
+        worker.Step();
+        Assert.Equal(8, worker.TablesHeld);
+
+        // Slot 0 moves to 96 kHz first; the others' seeks, asked before the change, are taken after it.
+        Ask(0, 2, 2, 96_000);
+        worker.Step();
+        for (var slot = 1; slot < 16; slot++)
+        {
+            Ask(slot, 2, 1, 48_000);
+        }
+
+        worker.Step();
+        Assert.Equal(1, worker.TablesHeld);
+        for (var slot = 1; slot < 16; slot++)
+        {
+            Ask(slot, 3, 2, 96_000);
+        }
+
+        worker.Step();
+        Assert.Equal(8, worker.TablesHeld);
+        Assert.Equal(8, worker.MostTablesHeld);
+    }
+}
+
 public class TimelineTests
 {
     [Fact]

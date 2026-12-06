@@ -304,6 +304,28 @@ public class LifecycleTests
     }
 
     [Fact]
+    public void A_pause_at_the_end_ends_even_when_the_end_comes_after_the_device_is_let_go()
+    {
+        var time = new ManualTime();
+        using var rig = new Rig(new ScriptedOutputs().Then(48_000),
+            new AudioEngineOptions { Time = time, IdleRelease = TimeSpan.Zero });
+        // Exactly a full ring of frames: the ring has no room for the end until the mixer reads a block.
+        var voice = rig.Play(Ramp(24 * 1024));
+        rig.Settle();
+        var output = rig.Output;
+        output.Pull(24 * 1024 - 240);
+        rig.Engine.Pause(voice);
+        rig.Engine.Update();
+        output.Pull(240);
+        output.Pull(256);
+        rig.Engine.Control.Step();
+        Assert.True(output.Closed);
+        rig.Settle();
+        rig.Settle();
+        Assert.IsType<VoiceState.Ended>(rig.Engine.State(voice));
+    }
+
+    [Fact]
     public void A_pause_just_as_a_sound_runs_out_ends_it()
     {
         using var rig = new Rig(new ScriptedOutputs().Then(48_000));
