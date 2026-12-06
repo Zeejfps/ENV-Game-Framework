@@ -225,15 +225,28 @@ internal sealed unsafe class CoreAudioOutput : IOutput
 
     public void Close() => Release();
 
-    /// <summary>The device's latency in seconds: its frames counted at its own rate.</summary>
+    /// <summary>The device's latency in seconds: its latency, safety offset and buffer, and its first output stream's
+    /// latency, in frames counted at its own rate. False if any part couldn't be read (a device with no stream has none
+    /// to add, which is no failure), so a partial sum never replaces a whole one.</summary>
     private bool ReadDeviceSeconds(out double seconds)
     {
         seconds = 0;
-        if (_calls.LatencyFrames(_device, out var frames) != 0 || frames < 0)
+        if (_calls.FrameProperty(_device, CoreAudioNative.Latency, ObjectScopeOutput, out var latency) != 0
+            || _calls.FrameProperty(_device, SafetyOffset, ObjectScopeOutput, out var safety) != 0
+            || _calls.FrameProperty(_device, BufferFrameSize, ObjectScopeGlobal, out var buffer) != 0
+            || _calls.FirstOutputStream(_device, out var stream) != 0)
         {
             return false;
         }
 
+        uint streamLatency = 0;
+        if (stream != UnknownObject
+            && _calls.FrameProperty(stream, CoreAudioNative.Latency, ObjectScopeGlobal, out streamLatency) != 0)
+        {
+            return false;
+        }
+
+        var frames = (double)latency + safety + buffer + streamLatency;
         seconds = frames / (_deviceRate > 0 ? _deviceRate : Rate);
         return true;
     }

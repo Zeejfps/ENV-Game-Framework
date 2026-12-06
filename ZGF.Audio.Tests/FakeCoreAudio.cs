@@ -24,6 +24,16 @@ internal sealed unsafe class FakeCoreAudio : ICoreAudioCalls
     /// <summary>How many latency reads to fail from now.</summary>
     public int FailLatencyReads;
 
+    private const uint StreamId = 70;
+
+    /// <summary>Whether the device has an output stream, and its latency.</summary>
+    public bool HasStream;
+
+    public int StreamLatency;
+
+    /// <summary>How many reads of the stream's latency to fail from now.</summary>
+    public int FailStreamReads;
+
     /// <summary>The next latency read waits for this, then it is cleared: a call into Core Audio stalling.</summary>
     public ManualResetEventSlim? HoldNextLatency;
 
@@ -117,19 +127,48 @@ internal sealed unsafe class FakeCoreAudio : ICoreAudioCalls
         return RateStatus;
     }
 
-    public int LatencyFrames(uint device, out int frames)
+    public int FrameProperty(uint objectId, uint selector, uint scope, out uint frames)
     {
-        Say("Latency");
-        Interlocked.Exchange(ref HoldNextLatency, null)?.Wait();
-        frames = Latency;
-        var failed = Interlocked.Decrement(ref FailLatencyReads) >= 0;
-        if (!failed)
+        frames = 0;
+        if (objectId == StreamId)
         {
-            Interlocked.Exchange(ref FailLatencyReads, 0);
+            frames = (uint)StreamLatency;
+            return Interlocked.Decrement(ref FailStreamReads) >= 0 ? -1 : Ok(ref FailStreamReads);
         }
 
-        Interlocked.Increment(ref LatencyReads);
-        return failed ? -1 : 0;
+        switch (selector)
+        {
+            case CoreAudioNative.Latency:
+                // One read of the device's latency, as the test counts them: it starts each whole read.
+                Say("Latency");
+                Interlocked.Exchange(ref HoldNextLatency, null)?.Wait();
+                frames = (uint)Latency;
+                var failed = Interlocked.Decrement(ref FailLatencyReads) >= 0;
+                if (!failed)
+                {
+                    Ok(ref FailLatencyReads);
+                }
+
+                Interlocked.Increment(ref LatencyReads);
+                return failed ? -1 : 0;
+            case SafetyOffset:
+            case BufferFrameSize:
+                return 0;
+            default:
+                return -1;
+        }
+    }
+
+    public int FirstOutputStream(uint device, out uint stream)
+    {
+        stream = HasStream ? StreamId : UnknownObject;
+        return 0;
+    }
+
+    private static int Ok(ref int failures)
+    {
+        Interlocked.Exchange(ref failures, 0);
+        return 0;
     }
 
     public int UnitLatency(nint unit, out double seconds)

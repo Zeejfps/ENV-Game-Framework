@@ -440,11 +440,46 @@ public class CoreAudioTests
         rig.SettleUntil(() => fake.LatencyReads > reads);
         rig.Settle();
         Assert.Equal(TimeSpan.FromMilliseconds(20), Assert.IsType<AudioOutputState.Running>(rig.Engine.Output).Latency);
-        // Not again at once: after a second.
-        rig.Settle();
+        // Not again while engine time stands still, however often the control thread steps.
+        for (var i = 0; i < 5; i++)
+        {
+            Thread.Sleep(5);
+            rig.Settle();
+        }
+
         Assert.Equal(reads + 1, fake.LatencyReads);
-        time.Now += TimeSpan.FromSeconds(2);
-        rig.SettleUntil(() => rig.Engine.Output is AudioOutputState.Running { Latency.TotalMilliseconds: 40 });
+        Assert.Equal(TimeSpan.FromMilliseconds(20), Assert.IsType<AudioOutputState.Running>(rig.Engine.Output).Latency);
+        // Then, with time moving on, again without another notification.
+        rig.SettleUntil(() =>
+        {
+            time.Now += TimeSpan.FromSeconds(2);
+            return rig.Engine.Output is AudioOutputState.Running { Latency.TotalMilliseconds: 40 };
+        });
+    }
+
+    [Fact]
+    public void A_streams_latency_that_cant_be_read_keeps_the_whole_last_reading_rather_than_part_of_a_new_one()
+    {
+        // 960 frames of device latency and 480 of its stream's: 30 ms.
+        var fake = new FakeCoreAudio { Latency = 960, HasStream = true, StreamLatency = 480 };
+        var time = new ManualTime();
+        using var rig = new CoreRig(fake, options: new AudioEngineOptions { Time = time });
+        rig.Play(Constant(48_000, 0.5f));
+        rig.SettleUntil(() => fake.LatencyReads >= 2 && rig.Engine.Output is AudioOutputState.Running);
+        Assert.Equal(TimeSpan.FromMilliseconds(30), Assert.IsType<AudioOutputState.Running>(rig.Engine.Output).Latency);
+        var reads = fake.LatencyReads;
+        fake.Latency = 1920;
+        fake.FailStreamReads = 1;
+        fake.Change(BufferFrameSize);
+        rig.SettleUntil(() => fake.LatencyReads > reads);
+        rig.Settle();
+        // Not 40 ms (the device's new part alone): the last whole reading stands.
+        Assert.Equal(TimeSpan.FromMilliseconds(30), Assert.IsType<AudioOutputState.Running>(rig.Engine.Output).Latency);
+        rig.SettleUntil(() =>
+        {
+            time.Now += TimeSpan.FromSeconds(2);
+            return rig.Engine.Output is AudioOutputState.Running { Latency.TotalMilliseconds: 50 };
+        });
     }
 
     [Fact]

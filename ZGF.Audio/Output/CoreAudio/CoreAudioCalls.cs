@@ -15,9 +15,13 @@ internal unsafe interface ICoreAudioCalls
 
     int NominalRate(uint device, out double rate);
 
-    /// <summary>Device frames between one rendered and its being heard: the device's latency, safety offset and buffer,
-    /// and its first output stream's latency.</summary>
-    int LatencyFrames(uint device, out int frames);
+    /// <summary>A property counted in frames (a device's latency, safety offset or buffer size; a stream's
+    /// latency).</summary>
+    int FrameProperty(uint objectId, uint selector, uint scope, out uint frames);
+
+    /// <summary>The device's first output stream; <see cref="CoreAudioNative.UnknownObject"/>, and success, if it has
+    /// none.</summary>
+    int FirstOutputStream(uint device, out uint stream);
 
     /// <summary>The unit's own latency (its converter's), in seconds.</summary>
     int UnitLatency(nint unit, out double seconds);
@@ -90,27 +94,35 @@ internal sealed unsafe class CoreAudioCalls : ICoreAudioCalls
         return status;
     }
 
-    public int LatencyFrames(uint device, out int frames)
+    public int FrameProperty(uint objectId, uint selector, uint scope, out uint frames)
     {
-        uint latency = 0, safety = 0, buffer = 0, stream = 0;
-        frames = 0;
-        var status = Get(device, Latency, ObjectScopeOutput, &latency, sizeof(uint));
-        status = status != 0 ? status : Get(device, SafetyOffset, ObjectScopeOutput, &safety, sizeof(uint));
-        status = status != 0 ? status : Get(device, BufferFrameSize, ObjectScopeGlobal, &buffer, sizeof(uint));
-        if (status != 0)
+        uint value = 0;
+        var status = Get(objectId, selector, scope, &value, sizeof(uint));
+        frames = value;
+        return status;
+    }
+
+    public int FirstOutputStream(uint device, out uint stream)
+    {
+        stream = UnknownObject;
+        var address = new PropertyAddress(Streams, ObjectScopeOutput);
+        uint size = 0;
+        var status = AudioObjectGetPropertyDataSize(device, &address, 0, null, &size);
+        if (status != 0 || size < sizeof(uint))
         {
+            // No streams is an answer, not a failure.
             return status;
         }
 
-        // A stream's latency is extra; a device that won't say has none to add.
-        uint first = UnknownObject;
-        if (Get(device, Streams, ObjectScopeOutput, &first, sizeof(uint)) == 0 && first != UnknownObject)
+        var ids = stackalloc uint[(int)Math.Min(size / sizeof(uint), 64)];
+        var room = (uint)(Math.Min(size / sizeof(uint), 64) * sizeof(uint));
+        status = AudioObjectGetPropertyData(device, &address, 0, null, &room, ids);
+        if (status == 0 && room >= sizeof(uint))
         {
-            Get(first, Latency, ObjectScopeGlobal, &stream, sizeof(uint));
+            stream = ids[0];
         }
 
-        frames = (int)Math.Min(int.MaxValue, (long)latency + safety + buffer + stream);
-        return 0;
+        return status;
     }
 
     public int UnitLatency(nint unit, out double seconds)
