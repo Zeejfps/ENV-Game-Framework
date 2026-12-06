@@ -50,6 +50,20 @@ internal struct Ramp
         _length = 0;
     }
 
+    /// <summary>Carries a glide under way from one rate's shape to another's: from where it is now, the whole new length
+    /// to go.</summary>
+    public void Rescale(float[] old, float[] shape)
+    {
+        if (!Moving)
+        {
+            return;
+        }
+
+        _from = Value(old);
+        _at = 0;
+        _length = shape.Length - 1;
+    }
+
     public void Advance()
     {
         if (_at < _length)

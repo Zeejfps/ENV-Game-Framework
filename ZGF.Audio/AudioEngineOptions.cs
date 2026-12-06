@@ -56,6 +56,7 @@ public sealed record AudioEngineOptions
             throw new ArgumentOutOfRangeException(nameof(BudgetBytes), BudgetBytes, "The budget must be positive.");
         }
 
+        OpenLimits.Validate();
         if (IdleRelease < TimeSpan.Zero)
         {
             throw new ArgumentOutOfRangeException(nameof(IdleRelease), IdleRelease, "The idle time can't be negative.");

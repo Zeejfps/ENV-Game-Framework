@@ -15,10 +15,11 @@ public sealed class AudioSource
 {
     private readonly Func<IAudioDecoder> _newDecoder;
 
-    internal AudioSource(AudioFormat format, int channels, SampleRate rate, long frames, StereoFold fold,
+    internal AudioSource(AudioFormat format, int channels, SampleRate rate, long frames, bool truncated, StereoFold fold,
         long decoderBytes, Func<IAudioDecoder> newDecoder)
     {
         Format = format;
+        Truncated = truncated;
         Channels = channels;
         Rate = rate;
         Frames = frames;
@@ -38,9 +39,13 @@ public sealed class AudioSource
 
     public TimeSpan Duration => Rate.Duration(Frames);
 
+    /// <summary>Whether the file ends before it says it does (a recording stopped, a download cut): what is there
+    /// plays, and no more.</summary>
+    public bool Truncated { get; }
+
     /// <summary>Whether its first and last samples are exactly those its maker meant, so a loop of it has no gap. A WAV
-    /// always is.</summary>
-    public bool Gapless => Format == AudioFormat.Wav;
+    /// is, unless it was cut short.</summary>
+    public bool Gapless => Format == AudioFormat.Wav && !Truncated;
 
     internal StereoFold Fold { get; }
 

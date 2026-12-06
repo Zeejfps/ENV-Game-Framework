@@ -30,14 +30,16 @@ internal sealed class OutputControl
     private static readonly TimeSpan RetryAfter = TimeSpan.FromSeconds(2);
 
     private readonly Mixer _mixer;
-    private readonly Gate _gate;
-    private readonly Renderer _renderer;
     private readonly IOutputs _outputs;
     private readonly IOutputs? _silent;
     private readonly TimeProvider _time;
     private readonly TimeSpan _idleRelease;
     private readonly TripleBuffer<OutputReport> _reports;
     private IOutput? _output;
+
+    /// <summary>The gate of <see cref="_output"/>: each output gets its own, and one whose output is gone stays shut, so a
+    /// late call from an old output never reaches the mixer again.</summary>
+    private Gate? _gate;
     private OutputKind _kind = OutputKind.Idle;
     private DateTimeOffset _quietSince;
     private DateTimeOffset _retryAt;
@@ -47,8 +49,6 @@ internal sealed class OutputControl
         TripleBuffer<OutputReport> reports)
     {
         _mixer = mixer;
-        _gate = new Gate();
-        _renderer = new Renderer(mixer, _gate);
         _outputs = outputs;
         _silent = silent;
         _time = time;
@@ -56,8 +56,6 @@ internal sealed class OutputControl
         _reports = reports;
         _retryAt = time.GetUtcNow();
     }
-
-    internal Gate Gate => _gate;
 
     public void Step()
     {
@@ -115,18 +113,21 @@ internal sealed class OutputControl
     private void Open(DateTimeOffset now)
     {
         Publish(OutputKind.Opening);
-        var open = _outputs.Open(_renderer);
-        if (open is OutputOpen.NoDevice noDevice && _silent != null)
+        var gate = new Gate();
+        var renderer = new Renderer(_mixer, gate);
+        var open = _outputs.Open(renderer);
+        if (open is OutputOpen.NoDevice && _silent != null)
         {
-            open = _silent.Open(_renderer);
+            open = _silent.Open(renderer);
         }
 
         switch (open)
         {
             case OutputOpen.Opened opened:
                 _output = opened.Output;
+                _gate = gate;
                 _mixer.Attach(_output.Rate);
-                _gate.Open();
+                gate.Open();
                 _output.Start();
                 _quietSince = now;
                 Publish(OutputKind.Running, _output.Device, _output.Rate, _output.Latency);
@@ -149,7 +150,7 @@ internal sealed class OutputControl
     private bool Close()
     {
         var output = _output!;
-        if (!_gate.Close(GateWait))
+        if (!_gate!.Close(GateWait))
         {
             _failed = true;
             Publish(OutputKind.Failed, why: "The audio output stopped answering.");
@@ -158,6 +159,7 @@ internal sealed class OutputControl
 
         output.Close();
         _output = null;
+        _gate = null;
         return true;
     }
 

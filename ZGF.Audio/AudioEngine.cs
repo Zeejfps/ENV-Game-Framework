@@ -5,17 +5,20 @@ using ZGF.Audio.Signal;
 namespace ZGF.Audio;
 
 /// <summary>What the engine has counted since it started.</summary>
-/// <param name="Starved">Times a playing voice had nothing ready when the output asked.</param>
+/// <param name="Starved">Frames a playing voice had nothing ready for when the output asked.</param>
 /// <param name="Clamped">Samples past ±1 the mix clamped.</param>
 public sealed record AudioCounters(long Starved, long Clamped);
 
 /// <summary>Plays sounds. Made and used on one thread (the engine's, usually the UI's): every call but
-/// <see cref="Opener"/>'s on it. Commands take effect at the output's next render; what voices and the output are doing
-/// changes only in <see cref="Update"/>, called once a frame.</summary>
+/// <see cref="Opener"/>'s on it. What is asked (<see cref="Play"/>, <see cref="Pause"/> …) is sent in the next
+/// <see cref="Update"/>, called once a frame, which also takes in what voices and the output are doing: their states
+/// change there and nowhere else.</summary>
 public sealed class AudioEngine : IDisposable
 {
     private const double RingSeconds = 0.5;
     private const double TightRingSeconds = 0.25;
+    private const int MostTables = 8;
+    private const string StuckOutput = "The audio output stopped answering.";
 
     private readonly AudioEngineOptions _options;
     private readonly int _id;
@@ -26,20 +29,25 @@ public sealed class AudioEngine : IDisposable
     private readonly OutputControl _control;
     private readonly TripleBuffer<OutputReport> _outputReports = new();
     private readonly MixerCounters _counters = new();
-    private readonly Dictionary<(int From, int To), int> _tablesInUse = new();
+    private readonly Dictionary<(int From, int To), int> _tables = new();
     private readonly AutoResetEvent _workerWake = new(false);
     private readonly AutoResetEvent _controlWake = new(false);
     private readonly Thread? _workerThread;
     private readonly Thread? _controlThread;
     private volatile bool _stopping;
+    private int _inUse;
+    private int _accountedRate;
     private long _bytesHeld;
     private long _freed;
+    private string? _failed;
     private bool _disposed;
 
     private AudioEngine(AudioEngineOptions options, IOutputs outputs, bool threaded)
     {
         options.Validate();
         _options = options;
+        // Not a counter: a static would be state shared by every engine. A clash needs two engines to draw the same of
+        // two billion, and then only lets one take the other's handles for the voice in the same slot and generation.
         _id = Random.Shared.Next(1, int.MaxValue);
         Opener = new AudioOpener(options.OpenLimits);
         _channels = new VoiceChannel[options.Voices];
@@ -50,7 +58,8 @@ public sealed class AudioEngine : IDisposable
             _slots[i] = new Slot();
         }
 
-        _mixer = new Mixer(_channels, () => _workerWake.Set(), _counters);
+        _mixer = new Mixer(_channels, _counters);
+        _accountedRate = _mixer.Rate;
         _worker = new DecodeWorker(_channels, _mixer.TakeDirty);
         var silent = options.WhenSilent == WhenSilent.RunOn ? new NullOutputs() : null;
         _control = new OutputControl(_mixer, outputs, silent, options.Time, options.IdleRelease, _outputReports);
@@ -72,7 +81,9 @@ public sealed class AudioEngine : IDisposable
     /// <summary>The counts as of the last <see cref="Update"/>.</summary>
     public AudioCounters Counters { get; private set; } = new(0, 0);
 
-    /// <summary>Memory voices hold now, against <see cref="AudioEngineOptions.BudgetBytes"/>.</summary>
+    /// <summary>Memory voices hold now, against <see cref="AudioEngineOptions.BudgetBytes"/>: their rings, decoders and
+    /// resamplers, and the resampling tables they share, each once. A change of output rate re-counts what is playing,
+    /// which may take it over the budget; plays are then refused until it is under.</summary>
     public long BytesHeld => _bytesHeld;
 
     internal Mixer Mixer => _mixer;
@@ -81,6 +92,7 @@ public sealed class AudioEngine : IDisposable
 
     /// <summary>Starts an engine. Never throws for want of a device: without one, <see cref="Output"/> says so and
     /// voices wait (or run on silently, as <see cref="AudioEngineOptions.WhenSilent"/> says).</summary>
+    /// <exception cref="ArgumentOutOfRangeException">An option is out of its range.</exception>
     public static AudioEngine Start(AudioEngineOptions options)
     {
         var outputs = options.Output switch
@@ -105,6 +117,8 @@ public sealed class AudioEngine : IDisposable
         _worker.Step();
     }
 
+    /// <summary>Starts <paramref name="source"/> on a free voice, from the next <see cref="Update"/>. On an engine that
+    /// failed, the voice is <see cref="VoiceState.Failed"/> at once.</summary>
     public PlayResult Play(AudioSource source, PlayOptions? options = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -115,69 +129,91 @@ public sealed class AudioEngine : IDisposable
             return new PlayResult.NoVoiceFree();
         }
 
-        var rate = OutputRate();
-        var needed = BytesFor(source, rate, RingSeconds, out var blocks);
+        var slot = _slots[slotIndex];
+        if (_failed != null)
+        {
+            slot.Play++;
+            slot.Freed = false;
+            slot.Terminal = true;
+            slot.State = new VoiceState.Failed(_failed);
+            return new PlayResult.Started(new Voice(_id, slotIndex, slot.Play));
+        }
+
+        var rate = _accountedRate;
+        var pair = (source.Rate.Hertz, rate);
+        var sharedTable = pair.Item1 == pair.Item2 || _tables.ContainsKey(pair);
+        var table = sharedTable ? 0 : ResampleTable.BytesFor(pair.Item1, pair.Item2);
+        var own = OwnBytes(source, rate, RingSeconds, out var blocks);
         var left = _options.BudgetBytes - _bytesHeld;
-        if (needed > left || _bytesHeld + needed > _options.BudgetBytes / 2)
+        if (own + table > left || _bytesHeld + own + table > _options.BudgetBytes / 2)
         {
             // Past half the budget rings shrink to a quarter second each.
-            needed = BytesFor(source, rate, TightRingSeconds, out blocks);
+            own = OwnBytes(source, rate, TightRingSeconds, out blocks);
         }
 
-        if (needed > left)
+        if (own + table > left || (!sharedTable && _tables.Count >= MostTables))
         {
-            return new PlayResult.OverBudget(needed, left);
+            return new PlayResult.OverBudget(own + table, Math.Max(0, left));
         }
 
-        var slot = _slots[slotIndex];
-        var channel = _channels[slotIndex];
         slot.Play++;
         slot.Source = source;
-        slot.Bytes = needed;
-        slot.Table = (source.Rate.Hertz, rate);
+        slot.Bytes = own;
+        slot.Pair = pair;
         slot.Terminal = false;
         slot.Freed = false;
         slot.State = new VoiceState.Starting();
-        _bytesHeld += needed;
-        HoldTable(slot.Table, +1);
+        _bytesHeld += own;
+        HoldTable(pair, +1);
 
         var startAt = Math.Min(source.Rate.FrameAt(options.StartAt), source.Frames);
-        channel.Setup = new VoiceSetup(slot.Play, source, new Ring(blocks), options.Loop, startAt, slot.Wanted.Seek);
+        slot.Setup = new VoiceSetup(slot.Play, source, new Ring(blocks), options.Loop, startAt, slot.Wanted.Seek);
         slot.Wanted.Play = slot.Play;
         slot.Wanted.Transport = Transport.Playing;
         slot.Wanted.Gain = options.Gain.Value;
         slot.Wanted.Pan = options.Pan.Value;
-        Publish(slotIndex);
-        _controlWake.Set();
+        slot.Dirty = true;
         return new PlayResult.Started(new Voice(_id, slotIndex, slot.Play));
     }
 
-    public void Pause(Voice voice) => Change(voice, (ref Wanted w) => w.Transport = w.Transport == Transport.Stopped ? Transport.Stopped : Transport.Paused);
+    public void Pause(Voice voice) => Change(voice, Transport.Paused);
 
-    public void Resume(Voice voice) => Change(voice, (ref Wanted w) => w.Transport = w.Transport == Transport.Stopped ? Transport.Stopped : Transport.Playing);
+    public void Resume(Voice voice) => Change(voice, Transport.Playing);
 
-    public void Stop(Voice voice) => Change(voice, (ref Wanted w) => w.Transport = Transport.Stopped);
+    /// <summary>Stops the voice, fading it out; it ends once the fade is heard. Final: nothing moves it after.</summary>
+    public void Stop(Voice voice) => Change(voice, Transport.Stopped);
 
-    public void SetGain(Voice voice, Gain gain) => Change(voice, (ref Wanted w) => w.Gain = gain.Value);
+    public void SetGain(Voice voice, Gain gain)
+    {
+        var slot = Live(voice);
+        if (slot != null)
+        {
+            slot.Wanted.Gain = gain.Value;
+            slot.Dirty = true;
+        }
+    }
 
-    public void SetPan(Voice voice, Pan pan) => Change(voice, (ref Wanted w) => w.Pan = pan.Value);
+    public void SetPan(Voice voice, Pan pan)
+    {
+        var slot = Live(voice);
+        if (slot != null)
+        {
+            slot.Wanted.Pan = pan.Value;
+            slot.Dirty = true;
+        }
+    }
 
     /// <summary>Moves the voice to <paramref name="to"/> into its source, clamped to the source. Playing, it fades out,
     /// moves and fades in; paused, it stays paused there.</summary>
     public void Seek(Voice voice, TimeSpan to)
     {
-        var slot = Owned(voice);
-        if (slot == null)
+        var slot = Live(voice);
+        if (slot != null && slot.Wanted.Transport != Transport.Stopped)
         {
-            return;
+            slot.Wanted.Seek++;
+            slot.Wanted.SeekTo = Math.Min(slot.Source!.Rate.FrameAt(to), slot.Source.Frames);
+            slot.Dirty = true;
         }
-
-        var frame = Math.Min(slot.Source!.Rate.FrameAt(to), slot.Source.Frames);
-        Change(voice, (ref Wanted w) =>
-        {
-            w.Seek++;
-            w.SeekTo = frame;
-        });
     }
 
     /// <summary>What <paramref name="voice"/> is doing, as of the last <see cref="Update"/>.</summary>
@@ -186,17 +222,28 @@ public sealed class AudioEngine : IDisposable
         return Owned(voice)?.State ?? new VoiceState.Gone();
     }
 
-    /// <summary>Takes in what the audio threads said since the last call: every voice's state, the output's, the counts,
-    /// and which voices' slots are free again.</summary>
+    /// <summary>Sends what was asked since the last call, and takes in what the audio threads said: every voice's state,
+    /// the output's, the counts, and which voices' slots are free again.</summary>
     public void Update()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_outputReports.TryTake())
         {
             Output = OutputState(_outputReports.Front);
+            if (Output is AudioOutputState.Running running && running.Rate.Hertz != _accountedRate)
+            {
+                Recount(running.Rate.Hertz);
+            }
+        }
+
+        if (_failed == null && Output is AudioOutputState.Failed)
+        {
+            Fail(StuckOutput);
         }
 
         Counters = new AudioCounters(Interlocked.Read(ref _counters.Starved), Interlocked.Read(ref _counters.Clamped));
+        var sent = false;
+        var inUse = 0;
         for (var i = 0; i < _slots.Length; i++)
         {
             var slot = _slots[i];
@@ -205,7 +252,19 @@ public sealed class AudioEngine : IDisposable
                 continue;
             }
 
+            inUse++;
+            if (_failed != null)
+            {
+                continue;
+            }
+
             var channel = _channels[i];
+            if (slot.Dirty)
+            {
+                Send(slot, channel);
+                sent = true;
+            }
+
             var terminal = Interlocked.Read(ref channel.TerminalWord);
             if (!slot.Terminal && terminal >> 2 == slot.Play)
             {
@@ -219,7 +278,8 @@ public sealed class AudioEngine : IDisposable
             {
                 if (Volatile.Read(ref channel.MixerDone) == slot.Play && Volatile.Read(ref channel.WorkerDone) == slot.Play)
                 {
-                    Free(slot);
+                    Free(slot, channel);
+                    inUse--;
                 }
 
                 continue;
@@ -229,6 +289,18 @@ public sealed class AudioEngine : IDisposable
             {
                 slot.State = StateOf(channel.Reports.Front, slot.Source!);
             }
+        }
+
+        var wasInUse = _inUse;
+        Volatile.Write(ref _inUse, inUse);
+        if (sent)
+        {
+            _controlWake.Set();
+        }
+
+        if (inUse > 0 && wasInUse == 0)
+        {
+            _workerWake.Set();
         }
     }
 
@@ -255,9 +327,11 @@ public sealed class AudioEngine : IDisposable
     {
         while (!_stopping)
         {
+            // The mixer never signals (a signal can take a lock on the render thread): while any voice is in use the
+            // worker looks for asks every few milliseconds, well within a ring's quarter second.
             if (!_worker.Step())
             {
-                _workerWake.WaitOne(50);
+                _workerWake.WaitOne(Volatile.Read(ref _inUse) > 0 ? 5 : Timeout.Infinite);
             }
         }
     }
@@ -273,27 +347,28 @@ public sealed class AudioEngine : IDisposable
         _control.Shutdown();
     }
 
-    private delegate void Edit(ref Wanted wanted);
-
-    private void Change(Voice voice, Edit edit)
+    private void Change(Voice voice, Transport transport)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        var slot = Owned(voice);
-        if (slot == null || slot.Terminal)
+        var slot = Live(voice);
+        if (slot != null && slot.Wanted.Transport != Transport.Stopped)
         {
-            return;
+            slot.Wanted.Transport = transport;
+            slot.Dirty = true;
         }
-
-        edit(ref slot.Wanted);
-        Publish(voice.Slot);
     }
 
-    private void Publish(int slotIndex)
+    private void Send(Slot slot, VoiceChannel channel)
     {
-        var channel = _channels[slotIndex];
-        channel.Wants.Back = _slots[slotIndex].Wanted;
+        slot.Dirty = false;
+        if (slot.Setup != null)
+        {
+            // Written before the play's wanted state is published, which is how the mixer and worker come to read it.
+            channel.Setup = slot.Setup;
+            slot.Setup = null;
+        }
+
+        channel.Wants.Back = slot.Wanted;
         channel.Wants.Publish();
-        _controlWake.Set();
     }
 
     /// <summary>The slot <paramref name="voice"/> names, or null if it names none of this engine's now.</summary>
@@ -305,6 +380,14 @@ public sealed class AudioEngine : IDisposable
         }
 
         return _slots[voice.Slot];
+    }
+
+    /// <summary>The slot of a voice that can still be asked to change, or null.</summary>
+    private Slot? Live(Voice voice)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var slot = Owned(voice);
+        return slot == null || slot.Terminal ? null : slot;
     }
 
     /// <summary>The free slot freed longest ago, or −1.</summary>
@@ -328,15 +411,58 @@ public sealed class AudioEngine : IDisposable
         return best;
     }
 
-    private void Free(Slot slot)
+    /// <summary>Lets go of a play the mixer and worker both let go of: its budget, its table, and its source.</summary>
+    private void Free(Slot slot, VoiceChannel channel)
     {
         slot.Freed = true;
         slot.FreedAt = ++_freed;
         _bytesHeld -= slot.Bytes;
         slot.Bytes = 0;
-        HoldTable(slot.Table, -1);
+        HoldTable(slot.Pair, -1);
+        slot.Source = null;
+        slot.Setup = null;
+        channel.Setup = null;
     }
 
+    /// <summary>A render never left the gate, so the mixer and all it holds are kept as they are and touched by no one:
+    /// every voice fails, and so will every play.</summary>
+    private void Fail(string why)
+    {
+        _failed = why;
+        foreach (var slot in _slots)
+        {
+            if (slot.Play != 0 && !slot.Freed && !slot.Terminal)
+            {
+                slot.Terminal = true;
+                slot.State = new VoiceState.Failed(why);
+            }
+        }
+    }
+
+    /// <summary>Counts what each voice playing holds at <paramref name="rate"/>, the output's new rate.</summary>
+    private void Recount(int rate)
+    {
+        _accountedRate = rate;
+        foreach (var slot in _slots)
+        {
+            if (slot.Play == 0 || slot.Freed || slot.Source == null)
+            {
+                continue;
+            }
+
+            var from = slot.Source.Rate.Hertz;
+            HoldTable(slot.Pair, -1);
+            _bytesHeld -= Resampler.BytesFor(from, slot.Pair.To);
+            slot.Bytes -= Resampler.BytesFor(from, slot.Pair.To);
+            slot.Pair = (from, rate);
+            HoldTable(slot.Pair, +1);
+            _bytesHeld += Resampler.BytesFor(from, rate);
+            slot.Bytes += Resampler.BytesFor(from, rate);
+        }
+    }
+
+    /// <summary>Counts one more or one fewer voice using the table for <paramref name="pair"/>: its bytes are held while
+    /// any voice uses it.</summary>
     private void HoldTable((int From, int To) pair, int by)
     {
         if (pair.From == pair.To)
@@ -344,29 +470,30 @@ public sealed class AudioEngine : IDisposable
             return;
         }
 
-        var count = _tablesInUse.GetValueOrDefault(pair) + by;
+        var count = _tables.GetValueOrDefault(pair) + by;
         if (count <= 0)
         {
-            _tablesInUse.Remove(pair);
+            _tables.Remove(pair);
+            _bytesHeld -= ResampleTable.BytesFor(pair.From, pair.To);
         }
         else
         {
-            _tablesInUse[pair] = count;
+            if (count == 1 && by > 0)
+            {
+                _bytesHeld += ResampleTable.BytesFor(pair.From, pair.To);
+            }
+
+            _tables[pair] = count;
         }
     }
 
-    private long BytesFor(AudioSource source, int rate, double seconds, out int blocks)
+    /// <summary>What one voice of <paramref name="source"/> holds of its own: its ring, its decoder and its
+    /// resampler.</summary>
+    private static long OwnBytes(AudioSource source, int rate, double seconds, out int blocks)
     {
         blocks = Math.Max(2, (int)Math.Ceiling(seconds * rate / Block.MostFrames));
         var ring = (long)blocks * Block.MostFrames * 2 * sizeof(float);
-        var pair = (source.Rate.Hertz, rate);
-        var table = _tablesInUse.ContainsKey(pair) ? 0 : ResampleTable.BytesFor(pair.Item1, pair.Item2);
-        return ring + source.DecoderBytes + table;
-    }
-
-    private int OutputRate()
-    {
-        return Output is AudioOutputState.Running running ? running.Rate.Hertz : _mixer.Rate;
+        return ring + source.DecoderBytes + Resampler.BytesFor(source.Rate.Hertz, rate);
     }
 
     private static VoiceState StateOf(in Report report, AudioSource source)
@@ -400,10 +527,18 @@ public sealed class AudioEngine : IDisposable
     {
         public int Play;
         public Wanted Wanted;
+
+        /// <summary>A play's setup, until <see cref="Update"/> sends it.</summary>
+        public VoiceSetup? Setup;
+
+        public bool Dirty;
         public AudioSource? Source;
         public VoiceState State = new VoiceState.Gone();
+
+        /// <summary>What the play holds of its own (its table aside).</summary>
         public long Bytes;
-        public (int From, int To) Table;
+
+        public (int From, int To) Pair;
         public bool Terminal;
         public bool Freed;
         public long FreedAt;

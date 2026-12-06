@@ -123,6 +123,14 @@ internal sealed class Resampler
     private long _base;
     private int _count;
 
+    /// <summary>The bytes a resampler from <paramref name="from"/> to <paramref name="to"/> Hz holds of its own (its
+    /// table aside).</summary>
+    public static long BytesFor(int from, int to)
+    {
+        var taps = from == to ? 0 : ResampleTable.BytesFor(from, to) / ((ResampleTable.Phases + 1) * sizeof(float));
+        return (taps + 1 + Spare) * 2L * sizeof(float);
+    }
+
     /// <param name="table">The filter, or null where the rates are the same.</param>
     public Resampler(int from, int to, ResampleTable? table)
     {

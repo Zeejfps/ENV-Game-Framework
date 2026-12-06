@@ -10,15 +10,17 @@ public sealed class AudioOpener
 
     private readonly SemaphoreSlim _turns = new(MostAtOnce, MostAtOnce);
 
+    /// <exception cref="ArgumentOutOfRangeException">A limit is outside what the engine can play.</exception>
     public AudioOpener(AudioOpenLimits limits)
     {
+        limits.Validate();
         Limits = limits;
     }
 
     public AudioOpenLimits Limits { get; }
 
-    /// <summary>Opens <paramref name="bytes"/>, which are copied before this returns, so the caller may change them
-    /// after.</summary>
+    /// <summary>Opens <paramref name="bytes"/>. They are copied once this open's turn comes (at most two opens hold a
+    /// copy at once), so the caller must leave them unchanged until the task completes, and may change them after.</summary>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     public async Task<AudioOpen> OpenAsync(ReadOnlyMemory<byte> bytes, CancellationToken ct = default)
     {
@@ -27,11 +29,11 @@ public sealed class AudioOpener
             return new AudioOpen.TooLarge(AudioLimit.CompressedSize);
         }
 
-        var copy = bytes.ToArray();
         await _turns.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            return await Task.Run(() => Open(copy, Limits, ct), ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            return await Task.Run(() => Open(bytes.ToArray(), Limits, ct), ct).ConfigureAwait(false);
         }
         finally
         {
@@ -42,13 +44,14 @@ public sealed class AudioOpener
     /// <summary>Opens <paramref name="bytes"/>, which it keeps, on the calling thread.</summary>
     internal static AudioOpen Open(byte[] bytes, AudioOpenLimits limits, CancellationToken ct)
     {
+        limits.Validate();
         ct.ThrowIfCancellationRequested();
         var kind = AudioIdentify.Of(bytes);
         try
         {
             return kind switch
             {
-                AudioKind.Wav => new AudioOpen.Opened(WavSource.Open(bytes, limits)),
+                AudioKind.Wav => new AudioOpen.Opened(WavSource.Open(bytes, limits, ct)),
                 AudioKind.Mp3 => new AudioOpen.Unsupported("MP3"),
                 AudioKind.Vorbis => new AudioOpen.Unsupported("Ogg Vorbis"),
                 AudioKind.Opus => new AudioOpen.Unsupported("Opus"),

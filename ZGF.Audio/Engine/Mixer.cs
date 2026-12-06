@@ -4,14 +4,14 @@ namespace ZGF.Audio.Engine;
 
 /// <summary>The render core and its voices. It belongs to one thread at a time: the output rendering through its gate,
 /// or the control thread while no output renders (which calls <see cref="Render"/> with no frames, so what is wanted is
-/// still applied). <see cref="Render"/> never allocates, locks, logs or waits.</summary>
+/// still applied). <see cref="Render"/> never allocates, locks, logs or waits: the worker learns of new asks from the
+/// slots' dirty bits, which it polls.</summary>
 internal sealed class Mixer
 {
     public const int DefaultRate = 48_000;
 
     private readonly VoiceChannel[] _channels;
     private readonly MixVoice[] _voices;
-    private readonly Action _wakeWorker;
     private readonly MixerCounters _counters;
     private long _dirty;
     private float[] _shape = Ramp.Shape(DefaultRate / 200);
@@ -20,10 +20,9 @@ internal sealed class Mixer
     private long _lastHeard = -1;
     private int _active;
 
-    public Mixer(VoiceChannel[] channels, Action wakeWorker, MixerCounters counters)
+    public Mixer(VoiceChannel[] channels, MixerCounters counters)
     {
         _channels = channels;
-        _wakeWorker = wakeWorker;
         _counters = counters;
         _voices = new MixVoice[channels.Length];
         for (var i = 0; i < _voices.Length; i++)
@@ -38,27 +37,35 @@ internal sealed class Mixer
     /// <summary>Moves on whenever <see cref="Rate"/> does; blocks of another generation are never played.</summary>
     public int Generation { get; private set; } = 1;
 
-    /// <summary>How many voices want to be heard (playing, starting, ending); any thread may read it.</summary>
+    /// <summary>How many voices want to be heard or are still being heard; any thread may read it.</summary>
     public int Active => Volatile.Read(ref _active);
 
-    /// <summary>The worker's mailbox bits: which slots' asks are new. The worker takes them with
-    /// <see cref="TakeDirty"/>.</summary>
+    /// <summary>The worker's mailbox bits: which slots' asks are new.</summary>
     public long TakeDirty() => Interlocked.Exchange(ref _dirty, 0);
 
     /// <summary>Called as each render starts; a test's way to hold a render inside the gate.</summary>
     internal Action? DuringRender { get; set; }
 
-    /// <summary>Gives the mixer to an output of <paramref name="rate"/> Hz. Control thread, gate closed. A new rate moves
-    /// the generation on; every voice that was rendered re-seeks to what it should play next, so what the last output
-    /// rendered and no one heard is played again.</summary>
+    /// <summary>Gives the mixer to an output of <paramref name="rate"/> Hz. Control thread, every gate closed. A new rate
+    /// moves the generation on. A voice stopping ends, as nothing of it is left to hear; every other voice that was
+    /// rendered re-seeks to what it should play next, so what the last output rendered and no one heard is played
+    /// again.</summary>
     public void Attach(int rate)
     {
         var newRate = rate != Rate;
         if (newRate)
         {
+            var old = _shape;
             Rate = rate;
             Generation++;
             _shape = Ramp.Shape(Math.Max(1, rate / 200));
+            foreach (var voice in _voices)
+            {
+                voice.Envelope.Rescale(old, _shape);
+                voice.Gain.Rescale(old, _shape);
+                voice.Left.Rescale(old, _shape);
+                voice.Right.Rescale(old, _shape);
+            }
         }
 
         var history = HistoryFor(rate);
@@ -71,10 +78,17 @@ internal sealed class Mixer
                 continue;
             }
 
+            if (voice.Stopping)
+            {
+                Finish(slot, voice, Terminal.Ended, null);
+                continue;
+            }
+
             // Where it was heard is read from the old timeline, before it makes way for one sized for the new rate.
-            var moves = newRate || voice.FirstOut >= 0 || voice.SeekQueued;
+            var moves = newRate || voice.FirstOut >= 0 || voice.SeekQueued || voice.Draining;
             var (kind, target) = moves ? NextAfterHandOver(voice) : (voice.Kind, voice.Target);
             voice.Resize(history);
+            voice.LastOut = -1;
             if (moves)
             {
                 BeginEpoch(slot, voice, kind, target);
@@ -87,18 +101,16 @@ internal sealed class Mixer
 
     /// <summary>Renders <c>stereo.Length / 2</c> frames, adding every voice's into <paramref name="stereo"/> (which it
     /// clears first), after applying what the engine's thread wants. <paramref name="heard"/> is the output frame heard
-    /// now, counted from when this output was attached, or −1 if it can't say.</summary>
+    /// now, counted from when this output was attached, or −1 if it can't say yet.</summary>
     public void Render(Span<float> stereo, long heard)
     {
         DuringRender?.Invoke();
         stereo.Clear();
         var frames = stereo.Length / 2;
-        var wake = false;
         var active = 0;
-        var heardNow = heard < 0 ? -1 : _attachedAt + heard;
-        if (heardNow >= 0)
+        if (heard >= 0)
         {
-            _lastHeard = heardNow;
+            _lastHeard = _attachedAt + heard;
         }
 
         for (var slot = 0; slot < _voices.Length; slot++)
@@ -107,7 +119,7 @@ internal sealed class Mixer
             var voice = _voices[slot];
             if (channel.Wants.TryTake())
             {
-                wake |= Apply(slot, voice, channel);
+                Apply(slot, voice, channel);
             }
 
             if (voice.Play == 0 || voice.Done)
@@ -117,19 +129,19 @@ internal sealed class Mixer
 
             if (frames > 0)
             {
-                wake |= Mix(slot, voice, stereo, frames);
+                Mix(slot, voice, stereo, frames);
             }
             else
             {
-                wake |= Settle(slot, voice);
+                Settle(slot, voice);
             }
 
             if (!voice.Done)
             {
-                Publish(slot, voice, channel, _lastHeard);
+                Publish(slot, voice, channel);
             }
 
-            if (!voice.Done && (voice.WantPlay || voice.Stopping))
+            if (!voice.Done)
             {
                 active++;
             }
@@ -139,39 +151,34 @@ internal sealed class Mixer
         _rendered += frames;
         Volatile.Write(ref _active, active);
         Interlocked.Increment(ref _counters.Renders);
-        if (wake)
-        {
-            _wakeWorker();
-        }
     }
 
-    private bool Apply(int slot, MixVoice voice, VoiceChannel channel)
+    private void Apply(int slot, MixVoice voice, VoiceChannel channel)
     {
         ref readonly var wanted = ref channel.Wants.Front;
-        var asked = false;
         if (wanted.Play != voice.Play)
         {
             var setup = channel.Setup;
             if (wanted.Play == 0 || setup == null || setup.Play != wanted.Play)
             {
-                return false;
+                return;
             }
 
             voice.Start(setup, wanted);
             BeginEpoch(slot, voice, EpochKind.Start, Math.Clamp(setup.StartAt, 0, setup.Source.Frames));
-            asked = true;
         }
 
         if (voice.Play == 0 || voice.Done)
         {
-            return asked;
+            return;
         }
 
-        if (wanted.Seek != voice.SeekApplied)
+        // Stop is final: nothing after it moves the voice.
+        if (!voice.Stopping && wanted.Seek != voice.SeekApplied)
         {
             voice.SeekApplied = wanted.Seek;
             var target = Math.Clamp(wanted.SeekTo, 0, voice.Setup!.Source.Frames);
-            if (voice.Audible && voice.WantPlay)
+            if (voice.Audible)
             {
                 voice.SeekQueued = true;
                 voice.QueuedTarget = target;
@@ -181,7 +188,6 @@ internal sealed class Mixer
             {
                 voice.SeekQueued = false;
                 BeginEpoch(slot, voice, EpochKind.Seek, target);
-                asked = true;
             }
         }
 
@@ -192,13 +198,14 @@ internal sealed class Mixer
                 {
                     voice.Stopping = true;
                     voice.WantPlay = false;
+                    voice.SeekQueued = false;
                     if (voice.Audible)
                     {
                         voice.Envelope.GlideTo(0f, _shape);
                     }
                     else
                     {
-                        asked |= Finish(slot, voice, Terminal.Ended, null);
+                        voice.Draining = true;
                     }
                 }
 
@@ -215,7 +222,7 @@ internal sealed class Mixer
                 if (!voice.WantPlay && !voice.Stopping)
                 {
                     voice.WantPlay = true;
-                    if (voice.FirstOut >= 0 && !voice.SeekQueued)
+                    if (voice.FirstOut >= 0 && !voice.SeekQueued && !voice.Draining)
                     {
                         voice.Envelope.GlideTo(1f, _shape);
                     }
@@ -229,23 +236,23 @@ internal sealed class Mixer
         voice.Gain.GlideTo(wanted.Gain, _shape);
         voice.Left.GlideTo(wanted.Pan > 0 ? 1f - wanted.Pan : 1f, _shape);
         voice.Right.GlideTo(wanted.Pan < 0 ? 1f + wanted.Pan : 1f, _shape);
-        return asked;
     }
 
-    /// <summary>With no output rendering there is nothing to ramp over: what would glide to silence is silent now.</summary>
-    private bool Settle(int slot, MixVoice voice)
+    /// <summary>With no output rendering there is nothing to ramp over or to wait to be heard: what would glide to
+    /// silence is silent now, a stop ends, and an epoch that ends or fails before anything of it was rendered does so
+    /// now.</summary>
+    private void Settle(int slot, MixVoice voice)
     {
         if (voice.Stopping)
         {
-            return Finish(slot, voice, Terminal.Ended, null);
+            Finish(slot, voice, Terminal.Ended, null);
+            return;
         }
 
-        var asked = false;
         if (voice.SeekQueued)
         {
             voice.SeekQueued = false;
             BeginEpoch(slot, voice, EpochKind.Seek, voice.QueuedTarget);
-            asked = true;
         }
 
         if (voice.Envelope.Target == 0f)
@@ -253,35 +260,50 @@ internal sealed class Mixer
             voice.Envelope.Set(0f);
         }
 
-        return asked;
+        if (voice.FirstOut >= 0 || voice.Draining)
+        {
+            return;
+        }
+
+        var block = Current(voice, voice.Setup!.Ring);
+        if (block?.Kind == BlockKind.End)
+        {
+            Finish(slot, voice, Terminal.Ended, null);
+        }
+        else if (block?.Kind == BlockKind.Failed)
+        {
+            Finish(slot, voice, Terminal.Failed, block.Why);
+        }
     }
 
-    /// <summary>Mixes one voice; whether the worker should be woken.</summary>
-    private bool Mix(int slot, MixVoice voice, Span<float> stereo, int frames)
+    private void Mix(int slot, MixVoice voice, Span<float> stereo, int frames)
     {
+        if (voice.Draining)
+        {
+            return;
+        }
+
         var ring = voice.Setup!.Ring;
-        var consumed = false;
         var shape = _shape;
         for (var i = 0; i < frames; i++)
         {
             if (voice.Silent)
             {
+                if (voice.Stopping)
+                {
+                    voice.Draining = true;
+                    return;
+                }
+
                 if (voice.SeekQueued)
                 {
                     voice.SeekQueued = false;
                     BeginEpoch(slot, voice, EpochKind.Seek, voice.QueuedTarget);
-                    consumed = true;
-                }
-
-                if (voice.Stopping)
-                {
-                    Finish(slot, voice, Terminal.Ended, null);
-                    return true;
                 }
 
                 if (!voice.WantPlay)
                 {
-                    break;
+                    return;
                 }
             }
 
@@ -292,34 +314,40 @@ internal sealed class Mixer
                 {
                     voice.Envelope.Set(0f);
                 }
-                else if (voice.FirstOut >= 0 && voice.EndOut < 0)
+                else if (voice.FirstOut >= 0)
                 {
-                    Interlocked.Increment(ref _counters.Starved);
+                    Interlocked.Add(ref _counters.Starved, frames - i);
                 }
 
-                break;
+                return;
             }
 
             if (block.Kind == BlockKind.End)
             {
-                if (voice.EndOut < 0)
+                // Nothing is left to fade: the source ended, so it is silent from here.
+                voice.Envelope.Set(0f);
+                if (voice.SeekQueued && !voice.Stopping)
                 {
-                    voice.EndOut = _rendered + i;
+                    voice.SeekQueued = false;
+                    BeginEpoch(slot, voice, EpochKind.Seek, voice.QueuedTarget);
+                    i--;
+                    continue;
                 }
 
-                break;
+                voice.Draining = true;
+                return;
             }
 
             if (block.Kind == BlockKind.Failed)
             {
                 Finish(slot, voice, Terminal.Failed, block.Why);
-                return true;
+                return;
             }
 
             if (voice.FirstOut < 0)
             {
                 voice.FirstOut = _rendered + i;
-                if (voice.WantPlay && voice.Envelope.Target != 1f)
+                if (voice.WantPlay)
                 {
                     voice.Envelope.GlideTo(1f, shape);
                 }
@@ -353,6 +381,7 @@ internal sealed class Mixer
 
             if (taken > 0)
             {
+                voice.LastOut = startOut + taken;
                 if (voice.History.Add(startOut, taken, startPosition, block.Step, block.Den))
                 {
                     Interlocked.Increment(ref _counters.HistoryDropped);
@@ -365,11 +394,8 @@ internal sealed class Mixer
             {
                 ring.Read();
                 voice.Offset = 0;
-                consumed = true;
             }
         }
-
-        return consumed;
     }
 
     /// <summary>The block to play from, dropping any of an older epoch or another generation.</summary>
@@ -393,17 +419,17 @@ internal sealed class Mixer
         }
     }
 
+    /// <summary>Starts the voice afresh at <paramref name="target"/>: silent until its first block, then fading in.</summary>
     private void BeginEpoch(int slot, MixVoice voice, EpochKind kind, long target)
     {
         voice.Epoch++;
         voice.Kind = kind;
         voice.Target = target;
         voice.FirstOut = -1;
-        voice.EndOut = -1;
+        voice.Draining = false;
         voice.Offset = 0;
         voice.History.Clear();
-        // A sound starting at its very beginning starts as it was made; anywhere else it fades in.
-        voice.Envelope.Set(kind == EpochKind.Start && target == 0 && voice.WantPlay ? 1f : 0f);
+        voice.Envelope.Set(0f);
         AskWorker(slot, voice, release: false);
     }
 
@@ -419,15 +445,16 @@ internal sealed class Mixer
         return heard < 0 ? (voice.Kind, voice.Target) : (EpochKind.Resume, heard);
     }
 
-    private bool Finish(int slot, MixVoice voice, int terminal, string? why)
+    /// <summary>Marks the play ended or failed, asks the worker to let it go and lets go of it here.</summary>
+    private void Finish(int slot, MixVoice voice, int terminal, string? why)
     {
         voice.Done = true;
         var channel = _channels[slot];
         channel.Why = why;
         Interlocked.Exchange(ref channel.TerminalWord, VoiceChannel.TerminalOf(voice.Play, terminal));
         AskWorker(slot, voice, release: true);
+        voice.Setup = null;
         Volatile.Write(ref channel.MixerDone, voice.Play);
-        return true;
     }
 
     private void AskWorker(int slot, MixVoice voice, bool release)
@@ -444,9 +471,12 @@ internal sealed class Mixer
         Interlocked.Or(ref _dirty, 1L << slot);
     }
 
-    private void Publish(int slot, MixVoice voice, VoiceChannel channel, long heard)
+    private void Publish(int slot, MixVoice voice, VoiceChannel channel)
     {
-        if (voice.EndOut >= 0 && heard >= voice.EndOut)
+        var heard = _lastHeard;
+
+        // Ended when the last of it is heard, not when it was mixed.
+        if (voice.Draining && (voice.LastOut < 0 || heard >= voice.LastOut))
         {
             Finish(slot, voice, Terminal.Ended, null);
             return;
@@ -457,7 +487,7 @@ internal sealed class Mixer
         var held = heard >= 0 && voice.FirstOut >= 0 && heard >= voice.FirstOut ? voice.FrameAt(heard) : -1;
         if (voice.SeekQueued)
         {
-            report.Heard = voice.WantPlay ? Heard.Seeking : Heard.Paused;
+            report.Heard = Heard.Seeking;
             report.Frame = voice.QueuedTarget;
         }
         else if (held >= 0)
@@ -483,6 +513,7 @@ internal sealed class Mixer
     /// <summary>Whether the voice's current epoch has a block ready to play.</summary>
     private bool Ready(MixVoice voice) => Current(voice, voice.Setup!.Ring) != null;
 
+    /// <summary>Clamps the mix to ±1, and a NaN (which no source should make) to 0, counting each.</summary>
     private void Clamp(Span<float> stereo)
     {
         var clamped = 0;
@@ -497,6 +528,11 @@ internal sealed class Mixer
             else if (s < -1f)
             {
                 stereo[i] = -1f;
+                clamped++;
+            }
+            else if (float.IsNaN(s))
+            {
+                stereo[i] = 0f;
                 clamped++;
             }
         }
@@ -531,6 +567,11 @@ internal sealed class MixVoice(int history)
     public bool Done;
     public bool WantPlay;
     public bool Stopping;
+
+    /// <summary>Nothing more of it will be mixed (it ended, or its stop faded out); it ends once
+    /// <see cref="LastOut"/> is heard.</summary>
+    public bool Draining;
+
     public int SeekApplied;
     public bool SeekQueued;
     public long QueuedTarget;
@@ -543,8 +584,8 @@ internal sealed class MixVoice(int history)
     /// <summary>The output frame the epoch's first frame was mixed at, −1 before.</summary>
     public long FirstOut = -1;
 
-    /// <summary>The output frame just after the source's last, once mixed; −1 before.</summary>
-    public long EndOut = -1;
+    /// <summary>The output frame after the last it was mixed into on this output, of any epoch; −1 if none.</summary>
+    public long LastOut = -1;
 
     /// <summary>Frames of the ring's front block already mixed.</summary>
     public int Offset;
@@ -559,7 +600,7 @@ internal sealed class MixVoice(int history)
     public bool Silent => !Envelope.Moving && Envelope.Target == 0f;
 
     /// <summary>Whether anything of it may be heard now or as it ramps.</summary>
-    public bool Audible => FirstOut >= 0 && !Silent;
+    public bool Audible => FirstOut >= 0 && !Silent && !Draining;
 
     public void Start(VoiceSetup setup, in Wanted wanted)
     {
@@ -568,9 +609,11 @@ internal sealed class MixVoice(int history)
         Done = false;
         WantPlay = wanted.Transport == Transport.Playing;
         Stopping = false;
+        Draining = false;
         SeekApplied = setup.SeekBase;
         SeekQueued = false;
         Epoch = 0;
+        LastOut = -1;
         Gain = new Ramp(wanted.Gain);
         Left = new Ramp(wanted.Pan > 0 ? 1f - wanted.Pan : 1f);
         Right = new Ramp(wanted.Pan < 0 ? 1f + wanted.Pan : 1f);

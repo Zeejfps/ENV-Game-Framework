@@ -133,11 +133,13 @@ internal sealed class ScriptedOutputs : IOutputs
 
     public int Opens { get; private set; }
 
-    public ScriptedOutputs Then(int rate)
+    /// <summary>Next, an output at <paramref name="rate"/> that is heard <paramref name="latency"/> frames after it
+    /// renders.</summary>
+    public ScriptedOutputs Then(int rate, int latency = 0)
     {
         _script.Enqueue(renderer =>
         {
-            var output = new ScriptedOutput(renderer, rate);
+            var output = new ScriptedOutput(renderer, rate, latency);
             Opened.Add(output);
             return new OutputOpen.Opened(output);
         });
@@ -159,7 +161,7 @@ internal sealed class ScriptedOutputs : IOutputs
     public ScriptedOutput Last => Opened[^1];
 }
 
-internal sealed class ScriptedOutput(Renderer renderer, int rate) : IOutput
+internal sealed class ScriptedOutput(Renderer renderer, int rate, int latency) : IOutput
 {
     public string Device => "Scripted";
 
@@ -173,8 +175,12 @@ internal sealed class ScriptedOutput(Renderer renderer, int rate) : IOutput
 
     public bool Closed { get; private set; }
 
-    /// <summary>Frames rendered; everything rendered before a pull is heard as it starts.</summary>
+    /// <summary>Frames rendered.</summary>
     public long Rendered { get; private set; }
+
+    /// <summary>The frame heard as a pull starts: everything rendered before it, less the latency; −1 before the first
+    /// is heard.</summary>
+    public long Heard => Rendered >= latency ? Rendered - latency : -1;
 
     public void Start() => Started = true;
 
@@ -183,14 +189,14 @@ internal sealed class ScriptedOutput(Renderer renderer, int rate) : IOutput
     public float[] Pull(int frames)
     {
         var stereo = new float[frames * 2];
-        renderer.Render(stereo, Rendered);
+        renderer.Render(stereo, Heard);
         Rendered += frames;
         return stereo;
     }
 
     public void PullInto(float[] stereo)
     {
-        renderer.Render(stereo, Rendered);
+        renderer.Render(stereo, Heard);
         Rendered += stereo.Length / 2;
     }
 }
@@ -210,9 +216,10 @@ internal sealed class Rig : IDisposable
 
     public ScriptedOutput Output => Outputs.Last;
 
-    /// <summary>Lets control and the worker run, and the engine take in what they said.</summary>
+    /// <summary>Sends what was asked, lets control and the worker run, and takes in what they said.</summary>
     public void Settle()
     {
+        Engine.Update();
         Engine.Step();
         Engine.Step();
         Engine.Update();
@@ -222,6 +229,7 @@ internal sealed class Rig : IDisposable
     /// as threads would.</summary>
     public float[] Pull(int frames, int chunk = 256)
     {
+        Engine.Update();
         var all = new float[frames * 2];
         var at = 0;
         while (at < frames)

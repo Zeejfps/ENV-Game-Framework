@@ -97,8 +97,13 @@ internal sealed class DecodeWorker
         if (voice.Resampler == null || voice.Rate != ask.Rate)
         {
             var from = source.Rate.Hertz;
+            var moved = voice.Rate != 0;
             voice.Rate = ask.Rate;
             voice.Resampler = new Resampler(from, ask.Rate, from == ask.Rate ? null : Table(from, ask.Rate));
+            if (moved)
+            {
+                DropUnusedTables();
+            }
         }
 
         voice.Epoch = ask.Epoch;

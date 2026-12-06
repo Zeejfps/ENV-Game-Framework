@@ -26,7 +26,7 @@ internal static class WavSource
     // The GUID of a WAVE_FORMAT_EXTENSIBLE subformat, after its first two bytes (the format code).
     private static ReadOnlySpan<byte> SubFormatTail => [0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71];
 
-    public static AudioSource Open(byte[] bytes, AudioOpenLimits limits)
+    public static AudioSource Open(byte[] bytes, AudioOpenLimits limits, CancellationToken ct)
     {
         var file = bytes.AsSpan();
         if (file.Length < 12)
@@ -40,8 +40,14 @@ internal static class WavSource
 
         Format? format = null;
         var offset = 12;
+        var chunks = 0;
         while (offset + 8 <= riffEnd)
         {
+            if (++chunks % 4096 == 0)
+            {
+                ct.ThrowIfCancellationRequested();
+            }
+
             var id = file.Slice(offset, 4);
             var size = BinaryPrimitives.ReadUInt32LittleEndian(file[(offset + 4)..]);
             var start = offset + 8;
@@ -62,9 +68,11 @@ internal static class WavSource
                     throw new AudioFormatException("The data chunk comes before the fmt chunk.");
                 }
 
-                // A data chunk cut short (a recording stopped, a download cut) plays what is there.
+                // A data chunk cut short (a recording stopped, a download cut) plays what is there, and says so.
                 var end = Math.Min(declaredEnd, riffEnd);
-                return Source(bytes, start, (int)(end - start), format, limits);
+                var length = (int)(end - start);
+                var truncated = end < declaredEnd || length % format.BlockAlign != 0;
+                return Source(bytes, start, length, truncated, format, limits);
             }
 
             if (declaredEnd > riffEnd)
@@ -78,7 +86,8 @@ internal static class WavSource
         throw new AudioFormatException(format == null ? "There is no fmt chunk." : "There is no data chunk.");
     }
 
-    private static AudioSource Source(byte[] bytes, int dataStart, int dataLength, Format format, AudioOpenLimits limits)
+    private static AudioSource Source(byte[] bytes, int dataStart, int dataLength, bool truncated, Format format,
+        AudioOpenLimits limits)
     {
         var frames = dataLength / format.BlockAlign;
         if (format.Rate.Duration(frames) > limits.Longest)
@@ -87,7 +96,7 @@ internal static class WavSource
         }
 
         var data = new ReadOnlyMemory<byte>(bytes, dataStart, frames * format.BlockAlign);
-        return new AudioSource(AudioFormat.Wav, format.Channels, format.Rate, frames, format.Fold, 0,
+        return new AudioSource(AudioFormat.Wav, format.Channels, format.Rate, frames, truncated, format.Fold, 0,
             () => new WavDecoder(data, format.Channels, format.Encoding));
     }
 
@@ -180,7 +189,8 @@ internal static class WavSource
     private sealed record Format(int Channels, SampleRate Rate, int BlockAlign, WavEncoding Encoding, StereoFold Fold);
 }
 
-/// <summary>Reads a WAV's data region, converting each sample to a float in −1 to 1: NaN as 0, infinities as ±1.</summary>
+/// <summary>Reads a WAV's data region, converting each sample to a float in −1 to 1: a float sample past ±1 is held at
+/// ±1 (an infinity too), NaN is 0.</summary>
 internal sealed class WavDecoder(ReadOnlyMemory<byte> data, int channels, WavEncoding encoding) : IAudioDecoder
 {
     private readonly int _bytesPerSample = encoding switch
@@ -274,16 +284,6 @@ internal sealed class WavDecoder(ReadOnlyMemory<byte> data, int channels, WavEnc
 
     private static float Finite(float value)
     {
-        if (float.IsNaN(value))
-        {
-            return 0f;
-        }
-
-        if (float.IsInfinity(value))
-        {
-            return value > 0 ? 1f : -1f;
-        }
-
-        return value;
+        return float.IsNaN(value) ? 0f : Math.Clamp(value, -1f, 1f);
     }
 }

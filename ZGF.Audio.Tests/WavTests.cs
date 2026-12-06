@@ -96,6 +96,36 @@ public class WavTests
         var cut = bytes[..^3];
         var source = Wav.Open(cut);
         Assert.Equal(2, source.Frames);
+        Assert.True(source.Truncated);
+        Assert.False(source.Gapless);
+        Assert.False(Wav.Open(bytes).Truncated);
+    }
+
+    [Fact]
+    public void Float_samples_past_full_scale_are_held_at_it()
+    {
+        var source = Wav.Open(Wav.Float32(8000, 1, [float.MaxValue, -3f, 1.5f]));
+        Assert.Equal([1f, -1f, 1f], ReadAll(source));
+    }
+
+    [Fact]
+    public void Limits_outside_what_the_engine_plays_are_refused()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new AudioOpener(AudioOpenLimits.Default with { MostChannels = 9 }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new AudioOpener(AudioOpenLimits.Default with { MostBytes = 0 }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => AudioEngine.Start(new AudioEngineOptions
+        {
+            OpenLimits = AudioOpenLimits.Default with { MostChannels = 0 },
+            Output = OutputChoice.None,
+        }));
+    }
+
+    [Fact]
+    public async Task A_cancelled_open_throws()
+    {
+        var opener = new AudioOpener(AudioOpenLimits.Default);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            opener.OpenAsync(Wav.Pcm16(8000, 1, [0f]), new CancellationToken(canceled: true)));
     }
 
     [Fact]

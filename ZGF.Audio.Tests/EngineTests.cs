@@ -13,7 +13,8 @@ public class EngineTests
         rig.Settle();
         Assert.IsType<AudioOutputState.Running>(rig.Engine.Output);
         var heard = rig.Pull(12_000);
-        Assert.Equal(samples, heard[..20_000]);
+        // Past the start's 5 ms (240 frames) it is the file, sample for sample.
+        Assert.Equal(samples[480..], heard[480..20_000]);
         Assert.All(heard[20_000..], s => Assert.Equal(0f, s));
         rig.Pull(256);
         Assert.IsType<VoiceState.Ended>(rig.Engine.State(voice));
@@ -148,7 +149,7 @@ public class EngineTests
         var voice = rig.Play(Wav.Open(Wav.Float32(48_000, 2, samples)), new PlayOptions { Loop = true });
         rig.Settle();
         var heard = rig.Pull(3500);
-        for (var i = 0; i < 3500; i++)
+        for (var i = 240; i < 3500; i++)
         {
             Assert.Equal(samples[(i % 1000) * 2], heard[i * 2]);
         }
@@ -165,8 +166,8 @@ public class EngineTests
         rig.Play(Wav.Open(Wav.Float32(48_000, 2, Constant(4800, 0.5f))), new PlayOptions { Gain = Gain.Of(0.5f), Pan = Pan.Of(0.5f) });
         rig.Settle();
         var heard = rig.Pull(1024);
-        Assert.Equal(0.125f, heard[0], 5);
-        Assert.Equal(0.25f, heard[1], 5);
+        Assert.Equal(0.125f, heard[600], 5);
+        Assert.Equal(0.25f, heard[601], 5);
     }
 
     [Fact]
@@ -260,10 +261,10 @@ public class EngineTests
     }
 
     [Fact]
-    public void A_render_stuck_in_the_gate_fails_the_engine_without_touching_the_mixer()
+    public void A_render_stuck_in_the_gate_fails_the_engine_and_every_voice()
     {
         using var rig = new Rig(new ScriptedOutputs().Then(48_000));
-        rig.Play(Ramp(48_000));
+        var voice = rig.Play(Ramp(48_000));
         rig.Settle();
         var inside = new ManualResetEventSlim();
         var release = new ManualResetEventSlim();
@@ -281,6 +282,9 @@ public class EngineTests
         rig.Engine.Update();
         Assert.IsType<AudioOutputState.Failed>(rig.Engine.Output);
         Assert.False(output.Closed);
+        Assert.IsType<VoiceState.Failed>(rig.Engine.State(voice));
+        var later = Assert.IsType<PlayResult.Started>(rig.Engine.Play(Ramp(1000))).Voice;
+        Assert.IsType<VoiceState.Failed>(rig.Engine.State(later));
         release.Set();
         render.Join();
     }

@@ -26,6 +26,33 @@ public sealed record AudioOpenLimits
 
     /// <summary>The most working memory one voice's decoder may hold.</summary>
     public long MostDecoderBytes { get; init; } = 8L * 1024 * 1024;
+
+    /// <summary>The most channels any source may have, whatever the limits say: the engine folds 1 to 8.</summary>
+    internal const int ChannelCeiling = 8;
+
+    /// <exception cref="ArgumentOutOfRangeException">A limit is outside what the engine can play.</exception>
+    internal void Validate()
+    {
+        if (MostBytes < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(MostBytes), MostBytes, "The size limit must be positive.");
+        }
+
+        if (MostChannels < 1 || MostChannels > ChannelCeiling)
+        {
+            throw new ArgumentOutOfRangeException(nameof(MostChannels), MostChannels, $"Sources have 1 to {ChannelCeiling} channels.");
+        }
+
+        if (Longest <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(Longest), Longest, "The length limit must be positive.");
+        }
+
+        if (MostDecoderBytes < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(MostDecoderBytes), MostDecoderBytes, "The decoder limit can't be negative.");
+        }
+    }
 }
 
 /// <summary>What opening a source found.</summary>
