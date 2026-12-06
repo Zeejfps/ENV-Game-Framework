@@ -87,6 +87,27 @@ public sealed class GamepadUsedTests
     }
 
     [Fact]
+    public void A_take_that_acts_is_used_and_one_that_does_not_is_refused()
+    {
+        var answered = new List<bool>();
+        var seen = true;
+        var acts = true;
+        _extra = ui =>
+        {
+            if (ui.Input.IsGamepadPressed(GamepadButton.RightBumper))
+                answered.Add(ui.Input.TakeGamepad(GamepadButton.RightBumper, acts));
+            seen = ui.Input.IsGamepadPressed(GamepadButton.RightBumper);
+        };
+
+        Assert.Equal(GamepadButtons.Of(GamepadButton.RightBumper), Press(GamepadButton.RightBumper));
+        acts = false;
+        Assert.True(Press(GamepadButton.RightBumper).IsEmpty);
+
+        Assert.Equal([true, false], answered);
+        Assert.False(seen);
+    }
+
+    [Fact]
     public void A_refused_stroke_is_kept_from_what_reads_after()
     {
         var seen = true;

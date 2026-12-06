@@ -267,6 +267,17 @@ public sealed class UiInput
         _gamepad.RemoveAt(index);
     }
 
+    /// <summary>Whether gamepad <paramref name="button"/> went down or repeated this frame where it <paramref name="acts"/>;
+    /// its strokes are removed either way, taken (<see cref="TakeGamepad(GamepadButton)"/>) where it acts and refused
+    /// (<see cref="RefuseGamepad"/>), answering false, where it does not, as a bumper with no tab that way.</summary>
+    public bool TakeGamepad(GamepadButton button, bool acts)
+    {
+        if (acts)
+            return TakeGamepad(button);
+        RefuseGamepad(button);
+        return false;
+    }
+
     /// <summary>Whether gamepad <paramref name="button"/> went down or repeated this frame; removes its strokes, as
     /// <see cref="TakeGamepad"/> does, but as refused, not used: nothing after sees them, and <see cref="GamepadUsed"/>
     /// does not count them. For a stroke kept from what reads after without anything happening, as the d-pad at an end
