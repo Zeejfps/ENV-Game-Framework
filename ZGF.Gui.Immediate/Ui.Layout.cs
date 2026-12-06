@@ -59,6 +59,7 @@ public abstract partial class Ui
         public int RevealRow = -1;
         public readonly ScrollGlide GlideX = new();
         public readonly ScrollGlide GlideY = new();
+        public readonly TriggerPage Page = new();
         public readonly ScrollFling FlingX = new();
         public readonly ScrollFling FlingY = new();
         /// <summary>The frame in which the scroll last said it places focus in view itself
