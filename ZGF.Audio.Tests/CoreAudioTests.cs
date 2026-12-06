@@ -29,6 +29,19 @@ public class CoreAudioTests
             Engine.Update();
         }
 
+        /// <summary>Settles until <paramref name="done"/>, for what happens on the thread pool: within 2 s.</summary>
+        public void SettleUntil(Func<bool> done)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            Settle();
+            while (!done())
+            {
+                Assert.True(clock.Elapsed < TimeSpan.FromSeconds(2), "It didn't happen within 2 s.");
+                Thread.Sleep(5);
+                Settle();
+            }
+        }
+
         public float[] Pull(int frames, int chunk = 256)
         {
             Engine.Update();
@@ -71,9 +84,10 @@ public class CoreAudioTests
         Assert.Equal(TimeSpan.FromMilliseconds(10), running.Latency);
         Assert.Equal(
             ["Listen dOut", "New", "CurrentDevice", "Listen nsrt", "Listen livn", "Listen over", "Listen fsiz", "Listen ltnc",
-             "Listen saft", "NominalRate", "Name", "SetFormat 44100", "SetRenderCallback", "Initialize", "Latency", "Start",
-             "Latency"],
-            rig.Fake.Log);
+             "Listen saft", "NominalRate", "Name", "SetFormat 44100", "SetRenderCallback", "Initialize", "Latency", "Start"],
+            rig.Fake.Log.Take(16));
+        // Starting may change the buffer, so the latency is read again, off the control thread.
+        rig.SettleUntil(() => rig.Fake.LatencyReads >= 2);
     }
 
     [Theory]
@@ -404,12 +418,54 @@ public class CoreAudioTests
         Assert.Equal(TimeSpan.Zero, Assert.IsType<AudioOutputState.Running>(rig.Engine.Output).Latency);
         fake.Latency = 960;
         fake.Change(selector);
-        rig.Settle();
-        Assert.Equal(TimeSpan.FromMilliseconds(20), Assert.IsType<AudioOutputState.Running>(rig.Engine.Output).Latency);
+        rig.SettleUntil(() => rig.Engine.Output is AudioOutputState.Running { Latency.TotalMilliseconds: 20 });
         Assert.Equal(1, fake.Log.Count(c => c == "New"));
         rig.Pull(4096);
         Assert.Equal(TimeSpan.FromSeconds((4096 - 256 - 960) / 48_000.0),
             Assert.IsType<VoiceState.Playing>(rig.Engine.State(voice)).Heard);
+    }
+
+    [Fact]
+    public void A_latency_read_that_fails_keeps_the_last_good_one_and_is_tried_again_without_another_notification()
+    {
+        var fake = new FakeCoreAudio { Latency = 960 };
+        var time = new ManualTime();
+        using var rig = new CoreRig(fake, options: new AudioEngineOptions { Time = time });
+        rig.Play(Constant(48_000, 0.5f));
+        rig.SettleUntil(() => fake.LatencyReads >= 2);
+        var reads = fake.LatencyReads;
+        fake.Latency = 1920;
+        fake.FailLatencyReads = 1;
+        fake.Change(BufferFrameSize);
+        rig.SettleUntil(() => fake.LatencyReads > reads);
+        rig.Settle();
+        Assert.Equal(TimeSpan.FromMilliseconds(20), Assert.IsType<AudioOutputState.Running>(rig.Engine.Output).Latency);
+        // Not again at once: after a second.
+        rig.Settle();
+        Assert.Equal(reads + 1, fake.LatencyReads);
+        time.Now += TimeSpan.FromSeconds(2);
+        rig.SettleUntil(() => rig.Engine.Output is AudioOutputState.Running { Latency.TotalMilliseconds: 40 });
+    }
+
+    [Fact]
+    public void A_latency_read_that_stalls_never_holds_up_reopening_or_shutting_down()
+    {
+        using var hold = new ManualResetEventSlim();
+        var fake = new FakeCoreAudio();
+        var rig = new CoreRig(fake);
+        rig.Play(Constant(48_000, 0.5f));
+        rig.SettleUntil(() => fake.LatencyReads >= 2);
+        fake.HoldNextLatency = hold;
+        fake.Change(BufferFrameSize);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        rig.SettleUntil(() => fake.HoldNextLatency == null);
+        fake.Change(DefaultOutputDevice);
+        rig.Settle();
+        Assert.Equal(2, fake.Log.Count(c => c == "New"));
+        Assert.IsType<AudioOutputState.Running>(rig.Engine.Output);
+        rig.Dispose();
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(1), $"It took {clock.Elapsed}.");
+        hold.Set();
     }
 
     [Fact]

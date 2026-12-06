@@ -200,8 +200,8 @@ output frame is being heard now, each against its own clock, the mapping restart
 - WASAPI: `IAudioClock::GetPosition` (with its QPC time), scaled from its frequency.
 - Core Audio: frames rendered less the latency, in the output's frames: the device's latency, safety offset and I/O
   buffer and its first stream's latency (frames at the **device's** rate, `kAudioDevicePropertyNominalSampleRate`,
-  converted), and the unit's own (`kAudioUnitProperty_Latency`, seconds). Read on the control thread when the output
-  opens and starts, and again whenever the buffer size, latency or safety offset says it changed; never in the
+  converted), and the unit's own (`kAudioUnitProperty_Latency`, seconds). Read as the output opens, and again (off the
+  control thread) after it starts and whenever the buffer size, latency or safety offset says it changed; never in the
   callback. Accurate to about one I/O buffer, since what is heard is taken as the buffer's start throughout it; the
   callback's `AudioTimeStamp` host time would place it within the buffer, and is the refinement if previews ever need
   it.
@@ -276,8 +276,10 @@ native code would end the process, so one becomes `Failed(why)` and silence.
   holds; a buffer list that isn't one interleaved stereo buffer is silence, flagged as such. What is heard is what was
   rendered less the latency, counted at the device's rate and converted, plus the unit's own. Listeners (the system's
   default output device; the device's nominal rate and whether it is alive) make the output lost; the device's buffer
-  size, latency and safety offset have the control thread read the latency again (`IOutput.Refresh`, each step) and say
-  it; properties Core Audio passes that weren't listened for are ignored. A lost output is closed and the control
+  size, latency and safety offset have the device's latency read again (`IOutput.Refresh`, each control step, which
+  only starts it): on the thread pool, one read at a time, touching only the device and never the unit, so a stalled
+  call never holds up closing or reopening and a late result after the output is let go of is dropped; a failed read
+  keeps the last good value and is tried again after a second. The unit's own latency is read once, as it opens; properties Core Audio passes that weren't listened for are ignored. A lost output is closed and the control
   thread opens a fresh one, which the hand-over continues from where each voice was heard; the device's processor overload is counted (`Discontinuities`), and a jump in the callback's
   sample time too (`ClockJumps`). The listeners write only to a small block of native memory, never freed (Core Audio
   doesn't say when a removed listener has finished running), so a late one never touches freed memory. Every unit

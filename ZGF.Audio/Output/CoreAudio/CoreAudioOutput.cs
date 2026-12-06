@@ -19,6 +19,7 @@ internal sealed class CoreAudioOutputs(ICoreAudioCalls calls, TimeSpan teardownW
 internal sealed unsafe class CoreAudioOutput : IOutput
 {
     private const int FallbackRate = 48_000;
+    private static readonly TimeSpan ReadAgainAfter = TimeSpan.FromSeconds(1);
 
     /// <summary>What the property listeners say, in native memory: Core Audio doesn't say when a listener removed has
     /// finished running, so this is never freed (three ints per output opened) and a late one never writes to freed
@@ -45,7 +46,19 @@ internal sealed unsafe class CoreAudioOutput : IOutput
     /// <summary>The handle the callback finds this by, once made; freed only when the unit is known disposed.</summary>
     private GCHandle _self;
 
+    /// <summary>The device's part of the latency as last read successfully, and the unit's own (read once, as it
+    /// opens: its converter doesn't change while it runs).</summary>
+    private double _deviceSeconds;
+
+    private double _unitSeconds;
     private int _latencyFrames;
+
+    // Reading the device's latency again, off the control thread: one read at a time, a failed one tried again after a
+    // wait, and a read that finishes after the output is let go of changes nothing.
+    private int _reading;
+    private int _readFailed;
+    private int _retired;
+    private DateTimeOffset _readAgainAt;
 
     // The render callback's own, on Core Audio's thread.
     private long _rendered;
@@ -133,7 +146,23 @@ internal sealed unsafe class CoreAudioOutput : IOutput
         }
 
         _initialized = true;
-        ReadLatency();
+        // A unit or device that won't say its latency is taken to have none: positions then run that much ahead.
+        if (_calls.UnitLatency(_unit, out var unit) == 0 && unit > 0 && double.IsFinite(unit))
+        {
+            _unitSeconds = unit;
+        }
+
+        if (ReadDeviceSeconds(out var device))
+        {
+            _deviceSeconds = device;
+        }
+        else
+        {
+            // Tried again by Refresh, as after a change.
+            _signals->LatencyStale = 1;
+        }
+
+        SetLatency();
         return new OutputOpen.Opened(this);
     }
 
@@ -145,37 +174,74 @@ internal sealed unsafe class CoreAudioOutput : IOutput
             return $"The audio output \"{Device}\" couldn't start ({Describe(status)}).";
         }
 
-        // Starting may change the device's buffer.
-        ReadLatency();
+        // Starting may change the device's buffer: read again, as for any change.
+        Interlocked.Exchange(ref _signals->LatencyStale, 1);
         return null;
     }
 
-    public void Refresh()
+    /// <summary>If the device said its latency changed, reads it again on the thread pool, never here: a call into Core
+    /// Audio may stall, and the control thread must stay free to close and reopen. The read touches only the device,
+    /// never the unit, so it is safe after the unit is let go of; its result is then dropped.</summary>
+    public void Refresh(DateTimeOffset now)
     {
-        if (Interlocked.Exchange(ref _signals->LatencyStale, 0) != 0)
+        if (Volatile.Read(ref _reading) != 0)
         {
-            ReadLatency();
+            return;
         }
+
+        if (Interlocked.Exchange(ref _readFailed, 0) != 0)
+        {
+            _readAgainAt = now + ReadAgainAfter;
+            Interlocked.Exchange(ref _signals->LatencyStale, 1);
+        }
+
+        if (now < _readAgainAt || Interlocked.Exchange(ref _signals->LatencyStale, 0) == 0)
+        {
+            return;
+        }
+
+        Volatile.Write(ref _reading, 1);
+        ThreadPool.UnsafeQueueUserWorkItem(static output => output.ReadInBackground(), this, preferLocal: false);
+    }
+
+    private void ReadInBackground()
+    {
+        if (ReadDeviceSeconds(out var seconds))
+        {
+            if (Volatile.Read(ref _retired) == 0)
+            {
+                Volatile.Write(ref _deviceSeconds, seconds);
+                SetLatency();
+            }
+        }
+        else
+        {
+            // The last good reading stands until a read succeeds.
+            Volatile.Write(ref _readFailed, 1);
+        }
+
+        Volatile.Write(ref _reading, 0);
     }
 
     public void Close() => Release();
 
-    /// <summary>Frames between one rendered and its being heard, in this output's frames: the device's, counted at its
-    /// own rate, and the unit's converter's.</summary>
-    private void ReadLatency()
+    /// <summary>The device's latency in seconds: its frames counted at its own rate.</summary>
+    private bool ReadDeviceSeconds(out double seconds)
     {
-        double seconds = 0;
-        if (_calls.LatencyFrames(_device, out var frames) == 0)
+        seconds = 0;
+        if (_calls.LatencyFrames(_device, out var frames) != 0 || frames < 0)
         {
-            seconds += frames / (_deviceRate > 0 ? _deviceRate : Rate);
+            return false;
         }
 
-        // A unit that won't say its own is taken to have none.
-        if (_calls.UnitLatency(_unit, out var unit) == 0 && unit > 0 && double.IsFinite(unit))
-        {
-            seconds += unit;
-        }
+        seconds = frames / (_deviceRate > 0 ? _deviceRate : Rate);
+        return true;
+    }
 
+    /// <summary>Frames between one rendered and its being heard, in this output's frames.</summary>
+    private void SetLatency()
+    {
+        var seconds = Volatile.Read(ref _deviceSeconds) + _unitSeconds;
         Volatile.Write(ref _latencyFrames, (int)Math.Min(int.MaxValue, Math.Round(seconds * Rate)));
     }
 
@@ -195,6 +261,7 @@ internal sealed unsafe class CoreAudioOutput : IOutput
     /// silence.</summary>
     private void Release()
     {
+        Volatile.Write(ref _retired, 1);
         var disposed = 0;
         using var done = new ManualResetEventSlim();
         var teardown = new Thread(() =>

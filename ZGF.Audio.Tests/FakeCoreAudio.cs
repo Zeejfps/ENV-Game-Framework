@@ -20,6 +20,15 @@ internal sealed unsafe class FakeCoreAudio : ICoreAudioCalls
     public int RateStatus;
     public double Rate = 48_000;
     public int Latency;
+
+    /// <summary>How many latency reads to fail from now.</summary>
+    public int FailLatencyReads;
+
+    /// <summary>The next latency read waits for this, then it is cleared: a call into Core Audio stalling.</summary>
+    public ManualResetEventSlim? HoldNextLatency;
+
+    /// <summary>Latency reads made, on any thread.</summary>
+    public int LatencyReads;
     public double UnitSeconds;
     public string Name = "Fake Speakers";
     public int InitializeStatus;
@@ -35,10 +44,32 @@ internal sealed unsafe class FakeCoreAudio : ICoreAudioCalls
     /// <summary>While set, a dispose waits for it.</summary>
     public ManualResetEventSlim? HoldDispose;
 
-    public List<string> Log { get; } = [];
+    private readonly List<string> _log = [];
+    private readonly List<string?> _teardownThreads = [];
 
-    /// <summary>The thread each teardown call came on.</summary>
-    public List<string?> TeardownThreads { get; } = [];
+    /// <summary>The calls so far, as a copy: some come on other threads (teardown, latency reads).</summary>
+    public List<string> Log
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return [.. _log];
+            }
+        }
+    }
+
+    /// <summary>The thread each teardown call came on, as a copy.</summary>
+    public List<string?> TeardownThreads
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return [.. _teardownThreads];
+            }
+        }
+    }
 
     public uint LastFlags { get; private set; }
 
@@ -61,7 +92,7 @@ internal sealed unsafe class FakeCoreAudio : ICoreAudioCalls
     {
         lock (_lock)
         {
-            Log.Add(call);
+            _log.Add(call);
         }
     }
 
@@ -89,8 +120,16 @@ internal sealed unsafe class FakeCoreAudio : ICoreAudioCalls
     public int LatencyFrames(uint device, out int frames)
     {
         Say("Latency");
+        Interlocked.Exchange(ref HoldNextLatency, null)?.Wait();
         frames = Latency;
-        return 0;
+        var failed = Interlocked.Decrement(ref FailLatencyReads) >= 0;
+        if (!failed)
+        {
+            Interlocked.Exchange(ref FailLatencyReads, 0);
+        }
+
+        Interlocked.Increment(ref LatencyReads);
+        return failed ? -1 : 0;
     }
 
     public int UnitLatency(nint unit, out double seconds)
@@ -183,8 +222,8 @@ internal sealed unsafe class FakeCoreAudio : ICoreAudioCalls
     {
         lock (_lock)
         {
-            Log.Add(call);
-            TeardownThreads.Add(Thread.CurrentThread.Name);
+            _log.Add(call);
+            _teardownThreads.Add(Thread.CurrentThread.Name);
         }
     }
 

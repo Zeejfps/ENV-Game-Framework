@@ -91,7 +91,7 @@ internal sealed class OutputControl
 
         if (_output != null && !_output.Lost)
         {
-            _output.Refresh();
+            _output.Refresh(now);
             if (_output.Latency != _latencySaid)
             {
                 _latencySaid = _output.Latency;

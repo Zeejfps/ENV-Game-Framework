@@ -46,9 +46,9 @@ internal interface IOutput
     /// device that wouldn't open is.</summary>
     string? Start();
 
-    /// <summary>Reads again what may have changed while it runs (its latency). The control thread calls it each step;
-    /// it never renders.</summary>
-    void Refresh();
+    /// <summary>Reads again what may have changed while it runs (its latency), never waiting on the OS: the control
+    /// thread calls it each step. <paramref name="now"/> is the engine's time.</summary>
+    void Refresh(DateTimeOffset now);
 
     /// <summary>Stops and lets the device go. Only once the gate is closed; may leak what doesn't let go in time, never
     /// frees it while in use.</summary>
@@ -96,7 +96,7 @@ internal sealed class NullOutput(Renderer renderer, int rate) : IOutput
         return null;
     }
 
-    public void Refresh()
+    public void Refresh(DateTimeOffset now)
     {
     }
 

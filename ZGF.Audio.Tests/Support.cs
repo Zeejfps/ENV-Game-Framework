@@ -192,7 +192,7 @@ internal sealed class ScriptedOutput(Renderer renderer, int rate, int latency) :
         return null;
     }
 
-    public void Refresh()
+    public void Refresh(DateTimeOffset now)
     {
     }
 
