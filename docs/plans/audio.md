@@ -89,8 +89,11 @@ AudioOutputState output = audio.Output;
   `SampleRate` (8 to 192 kHz), and inside, `SourceFrame` and `OutputFrame` (`long`), never mixed. Every state is a
   closed record switched on exhaustively, the last arm throwing (coding rule 1).
 - **Limits** (`AudioEngineOptions`): 16 voices (64 allowed); one budget, 48 MB, for what voices hold: rings, each
-  decoder's working memory (Vorbis's setup counts), resampler tables (cached, at most 8 pairs, each counted at its
-  real size, which grows with the downsampling ratio: about 3 MB at 192 → 8 kHz); sources of 1 to 8 channels, 8 to 192 kHz, at most 2 hours. A source past a limit fails at open; a `Play` past
+  decoder's working memory (Vorbis's setup counts), resampler tables (one per source rate playing, at most 8 rates, so
+  at most 8 tables at any output rate). A table and each voice's resampler are counted at the most they can hold at
+  any output rate (the longest filter, downsampling to 8 kHz: about 0.7 MB for 44.1 kHz, 3 MB for 192 kHz), so what a
+  voice holds is fixed when it starts and no change of output moves the count; the worker, which builds them, lets go
+  of every resampler for an old rate before it builds any for the new; sources of 1 to 8 channels, 8 to 192 kHz, at most 2 hours. A source past a limit fails at open; a `Play` past
   the voices or the budget is `NoVoiceFree` or `OverBudget`.
 - **Releasing the device.** The output opens at the first `Play`: `Update` sees a voice wanted while the output is
   `Idle` and signals the control thread, which opens it; until it renders, the mixer belongs to the control thread,
@@ -174,6 +177,15 @@ notifications unregistered (watched); the control and decode threads signalled a
 abandoned thread can reach is freed: rings and decoders if the worker joined, native objects if their teardown
 finished; native libraries left loaded.
 
+**A voice's phase.** In the mixer each voice is in exactly one phase, an exhaustive switch everywhere it is read:
+`Waiting` (its epoch asked for, nothing of it mixed; it starts at its first block if wanted playing, holds if not),
+`Sounding`, `Fading` (to silence, then pause, seek or stop), `Holding` (paused, its place kept), `Finished` (its source
+ended or it was stopped: nothing more is mixed) and `Done`. Apart from the phase, it keeps only the last output frame
+it mixed on this output. Each request (stop, seek, pause, resume) is one transition from each phase; what a voice
+reports, whether it needs the output (so whether the device may be let go) and when it ends are each read off the
+phase in one place, and a voice ends in one place only: `Finished`, and all it mixed heard. Detached, fades complete
+at once and a stop ends; a hand-over turns each phase into what to play next (above).
+
 ## What is heard, when (the timeline)
 
 The mixer keeps a history of **segments** per voice: for each run of output frames, the output frame it began at,
@@ -222,7 +234,7 @@ counts it. Where an OS reports latency short (some Bluetooth), the time runs ahe
 - **No limiter yet.** The sum is clamped to ±1 and clamps are counted. One voice at unity gain passes untouched but for
   resampling. A limiter is designed with interface sounds.
 - **Resampler** (`Resampler`): polyphase windowed sinc, built per (from, to) pair on the worker, never on the output
-  thread, cached (8 pairs, counted in the budget). Cutoff at 0.45 of the lower of the two rates; as proposed, to be
+  thread, one per source rate playing (8 at most, counted in the budget at their most). Cutoff at 0.45 of the lower of the two rates; as proposed, to be
   settled by measurement: Kaiser β 9, 32 taps a side scaled by from/to when downsampling, 512 phases with linear
   interpolation between them, float tables. History carries across blocks; the end is flushed with zeros. **A seek
   primes it**: the worker decodes the filter's half-length of source frames before the target (beyond the decoder's

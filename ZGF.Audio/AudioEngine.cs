@@ -17,8 +17,8 @@ public sealed class AudioEngine : IDisposable
 {
     private const double RingSeconds = 0.5;
     private const double TightRingSeconds = 0.25;
-    /// <summary>The most source rates voices may play at once: each can need a table at whatever rate the output
-    /// comes to, so this keeps the tables to eight through any change of output.</summary>
+    /// <summary>The most source rates voices may play at once: each needs at most one table at whatever rate the output
+    /// is, so the worker never needs more than eight.</summary>
     private const int MostRates = 8;
 
     /// <summary>The slot of a voice played on a failed engine: it holds none.</summary>
@@ -34,14 +34,14 @@ public sealed class AudioEngine : IDisposable
     private readonly OutputControl _control;
     private readonly TripleBuffer<OutputReport> _outputReports = new();
     private readonly MixerCounters _counters = new();
-    private readonly Dictionary<(int From, int To), int> _tables = new();
+    /// <summary>How many voices play each source rate: each rate holds one table, counted once.</summary>
+    private readonly Dictionary<int, int> _rates = new();
     private readonly AutoResetEvent _workerWake = new(false);
     private readonly AutoResetEvent _controlWake = new(false);
     private readonly Thread? _workerThread;
     private readonly Thread? _controlThread;
     private volatile bool _stopping;
     private int _inUse;
-    private int _accountedRate;
     private long _bytesHeld;
     private long _freed;
     private string? _failed;
@@ -64,7 +64,6 @@ public sealed class AudioEngine : IDisposable
         }
 
         _mixer = new Mixer(_channels, _counters);
-        _accountedRate = _mixer.Rate;
         _worker = new DecodeWorker(_channels, _mixer.TakeDirty);
         var silent = options.WhenSilent == WhenSilent.RunOn ? new NullOutputs() : null;
         _control = new OutputControl(_mixer, outputs, silent, options.Time, options.IdleRelease, _outputReports);
@@ -86,15 +85,15 @@ public sealed class AudioEngine : IDisposable
     /// <summary>The counts as of the last <see cref="Update"/>.</summary>
     public AudioCounters Counters { get; private set; } = new(0, 0);
 
-    /// <summary>Memory voices hold now, against <see cref="AudioEngineOptions.BudgetBytes"/>: their rings, decoders and
-    /// resamplers, and the resampling tables they share, each once. A change of output rate re-counts what is playing,
-    /// which may take it over the budget; plays are then refused until it is under.</summary>
+    /// <summary>Memory voices hold, against <see cref="AudioEngineOptions.BudgetBytes"/>: their rings, decoders and
+    /// resamplers, and one resampling table per source rate. A resampler and a table are counted at the most they can
+    /// hold at any output rate, so the count is fixed when a voice starts and no change of output moves it.</summary>
     public long BytesHeld => _bytesHeld;
 
     internal Mixer Mixer => _mixer;
 
-    /// <summary>Tables counted against the budget now.</summary>
-    internal int TablesCounted => _tables.Count;
+    /// <summary>Source rates counted against the budget now, a table each.</summary>
+    internal int RatesCounted => _rates.Count;
 
     internal DecodeWorker Worker => _worker;
 
@@ -145,19 +144,24 @@ public sealed class AudioEngine : IDisposable
         }
 
         var slot = _slots[slotIndex];
-        var rate = _accountedRate;
-        var pair = (source.Rate.Hertz, rate);
-        var sharedTable = pair.Item1 == pair.Item2 || _tables.ContainsKey(pair);
-        var table = sharedTable ? 0 : ResampleTable.BytesFor(pair.Item1, pair.Item2);
-        var own = OwnBytes(source, rate, RingSeconds, out var blocks);
+        var hertz = source.Rate.Hertz;
+        var newRate = !_rates.ContainsKey(hertz);
+        if (newRate && _rates.Count >= MostRates)
+        {
+            return new PlayResult.OverBudget(ResampleTable.WorstBytesFrom(hertz), Math.Max(0, _options.BudgetBytes - _bytesHeld));
+        }
+
+        var outputRate = Output is AudioOutputState.Running running ? running.Rate.Hertz : Mixer.DefaultRate;
+        var table = newRate ? ResampleTable.WorstBytesFrom(hertz) : 0;
+        var own = OwnBytes(source, outputRate, RingSeconds, out var blocks);
         var left = _options.BudgetBytes - _bytesHeld;
         if (own + table > left || _bytesHeld + own + table > _options.BudgetBytes / 2)
         {
             // Past half the budget rings shrink to a quarter second each.
-            own = OwnBytes(source, rate, TightRingSeconds, out blocks);
+            own = OwnBytes(source, outputRate, TightRingSeconds, out blocks);
         }
 
-        if (own + table > left || !RateFits(source.Rate.Hertz))
+        if (own + table > left)
         {
             return new PlayResult.OverBudget(own + table, Math.Max(0, left));
         }
@@ -165,12 +169,11 @@ public sealed class AudioEngine : IDisposable
         slot.Play++;
         slot.Source = source;
         slot.Bytes = own;
-        slot.Pair = pair;
         slot.Terminal = false;
         slot.Freed = false;
         slot.State = new VoiceState.Starting();
-        _bytesHeld += own;
-        HoldTable(pair, +1);
+        _bytesHeld += own + table;
+        _rates[hertz] = _rates.GetValueOrDefault(hertz) + 1;
 
         var startAt = Math.Min(source.Rate.FrameAt(options.StartAt), source.Frames);
         slot.Setup = new VoiceSetup(slot.Play, source, new Ring(blocks), options.Loop, startAt, slot.Wanted.Seek);
@@ -241,13 +244,6 @@ public sealed class AudioEngine : IDisposable
         if (_outputReports.TryTake())
         {
             Output = OutputState(_outputReports.Front);
-            // The mixer's rate rides on every report, so a change is counted even if the output that brought it is
-            // gone by now.
-            var mixRate = _outputReports.Front.MixRate;
-            if (mixRate != _accountedRate)
-            {
-                Recount(mixRate);
-            }
         }
 
         if (_failed == null && Output is AudioOutputState.Failed)
@@ -425,39 +421,6 @@ public sealed class AudioEngine : IDisposable
         return slot == null || slot.Terminal ? null : slot;
     }
 
-    /// <summary>Whether a voice of a source at <paramref name="hertz"/> keeps the rates playing to
-    /// <see cref="MostRates"/>.</summary>
-    private bool RateFits(int hertz)
-    {
-        Span<int> rates = stackalloc int[MostRates];
-        var count = 0;
-        foreach (var slot in _slots)
-        {
-            if (slot.Play == 0 || slot.Freed || slot.Source == null)
-            {
-                continue;
-            }
-
-            var rate = slot.Source.Rate.Hertz;
-            if (rate == hertz)
-            {
-                return true;
-            }
-
-            if (!rates[..count].Contains(rate))
-            {
-                if (count == MostRates)
-                {
-                    return false;
-                }
-
-                rates[count++] = rate;
-            }
-        }
-
-        return count < MostRates;
-    }
-
     /// <summary>The free slot freed longest ago, or −1.</summary>
     private int FreeSlot()
     {
@@ -486,7 +449,17 @@ public sealed class AudioEngine : IDisposable
         slot.FreedAt = ++_freed;
         _bytesHeld -= slot.Bytes;
         slot.Bytes = 0;
-        HoldTable(slot.Pair, -1);
+        var hertz = slot.Source!.Rate.Hertz;
+        if (_rates[hertz] == 1)
+        {
+            _rates.Remove(hertz);
+            _bytesHeld -= ResampleTable.WorstBytesFrom(hertz);
+        }
+        else
+        {
+            _rates[hertz]--;
+        }
+
         slot.Source = null;
         slot.Setup = null;
         channel.Setup = null;
@@ -507,61 +480,14 @@ public sealed class AudioEngine : IDisposable
         }
     }
 
-    /// <summary>Counts what each voice playing holds at <paramref name="rate"/>, the output's new rate.</summary>
-    private void Recount(int rate)
+    /// <summary>What one voice of <paramref name="source"/> holds of its own: its ring, sized for
+    /// <paramref name="seconds"/> at the output's rate now (a fixed set of blocks, which holds less time at a higher
+    /// rate), its decoder, and its resampler at the most it can hold.</summary>
+    private static long OwnBytes(AudioSource source, int outputRate, double seconds, out int blocks)
     {
-        _accountedRate = rate;
-        foreach (var slot in _slots)
-        {
-            if (slot.Play == 0 || slot.Freed || slot.Source == null)
-            {
-                continue;
-            }
-
-            var from = slot.Source.Rate.Hertz;
-            HoldTable(slot.Pair, -1);
-            _bytesHeld -= Resampler.BytesFor(from, slot.Pair.To);
-            slot.Bytes -= Resampler.BytesFor(from, slot.Pair.To);
-            slot.Pair = (from, rate);
-            HoldTable(slot.Pair, +1);
-            _bytesHeld += Resampler.BytesFor(from, rate);
-            slot.Bytes += Resampler.BytesFor(from, rate);
-        }
-    }
-
-    /// <summary>Counts one more or one fewer voice using the table for <paramref name="pair"/>: its bytes are held while
-    /// any voice uses it.</summary>
-    private void HoldTable((int From, int To) pair, int by)
-    {
-        if (pair.From == pair.To)
-        {
-            return;
-        }
-
-        var count = _tables.GetValueOrDefault(pair) + by;
-        if (count <= 0)
-        {
-            _tables.Remove(pair);
-            _bytesHeld -= ResampleTable.BytesFor(pair.From, pair.To);
-        }
-        else
-        {
-            if (count == 1 && by > 0)
-            {
-                _bytesHeld += ResampleTable.BytesFor(pair.From, pair.To);
-            }
-
-            _tables[pair] = count;
-        }
-    }
-
-    /// <summary>What one voice of <paramref name="source"/> holds of its own: its ring, its decoder and its
-    /// resampler.</summary>
-    private static long OwnBytes(AudioSource source, int rate, double seconds, out int blocks)
-    {
-        blocks = Math.Max(2, (int)Math.Ceiling(seconds * rate / Block.MostFrames));
+        blocks = Math.Max(2, (int)Math.Ceiling(seconds * outputRate / Block.MostFrames));
         var ring = (long)blocks * Block.MostFrames * 2 * sizeof(float);
-        return ring + source.DecoderBytes + Resampler.BytesFor(source.Rate.Hertz, rate);
+        return ring + source.DecoderBytes + Resampler.WorstBytesFrom(source.Rate.Hertz);
     }
 
     private static VoiceState StateOf(in Report report, AudioSource source)
@@ -603,10 +529,8 @@ public sealed class AudioEngine : IDisposable
         public AudioSource? Source;
         public VoiceState State = new VoiceState.Gone();
 
-        /// <summary>What the play holds of its own (its table aside).</summary>
+        /// <summary>What the play holds of its own (its rate's table aside).</summary>
         public long Bytes;
-
-        public (int From, int To) Pair;
         public bool Terminal;
         public bool Freed;
         public long FreedAt;

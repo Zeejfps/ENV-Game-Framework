@@ -40,6 +40,13 @@ internal sealed class ResampleTable
         return from == to ? 0 : (long)(Phases + 1) * 2 * HalfFor(from, to) * sizeof(float);
     }
 
+    /// <summary>The most a table from <paramref name="from"/> Hz can hold, whatever the output's rate: the most
+    /// downsampling (to the lowest rate) makes the longest filter, and upsampling's is the same at any rate.</summary>
+    public static long WorstBytesFrom(int from)
+    {
+        return from > SampleRate.Lowest ? BytesFor(from, SampleRate.Lowest) : BytesFor(from, SampleRate.Highest);
+    }
+
     public static ResampleTable Build(int from, int to)
     {
         var half = HalfFor(from, to);
@@ -129,6 +136,13 @@ internal sealed class Resampler
     {
         var taps = from == to ? 0 : ResampleTable.BytesFor(from, to) / ((ResampleTable.Phases + 1) * sizeof(float));
         return (taps + 1 + Spare) * 2L * sizeof(float);
+    }
+
+    /// <summary>The most a resampler from <paramref name="from"/> Hz can hold of its own, whatever the output's
+    /// rate.</summary>
+    public static long WorstBytesFrom(int from)
+    {
+        return from > SampleRate.Lowest ? BytesFor(from, SampleRate.Lowest) : BytesFor(from, SampleRate.Highest);
     }
 
     /// <param name="table">The filter, or null where the rates are the same.</param>

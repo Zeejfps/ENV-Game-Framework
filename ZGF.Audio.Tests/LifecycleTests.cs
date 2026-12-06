@@ -205,7 +205,7 @@ public class LifecycleTests
     public void A_shared_table_is_counted_once_and_held_until_its_last_voice_goes()
     {
         using var rig = new Rig(new ScriptedOutputs().Then(48_000));
-        var table = ResampleTable.BytesFor(44_100, 48_000);
+        var table = ResampleTable.WorstBytesFrom(44_100);
         var a = rig.Play(Ramp(48_000, 44_100));
         var one = rig.Engine.BytesHeld;
         var b = rig.Play(Ramp(48_000, 44_100));
@@ -224,18 +224,26 @@ public class LifecycleTests
     }
 
     [Fact]
-    public void A_new_output_rate_recounts_what_voices_hold()
+    public void What_a_voice_holds_is_counted_once_at_its_most_and_no_change_of_output_moves_it()
     {
-        using var rig = new Rig(new ScriptedOutputs().Then(48_000).Then(44_100));
+        // 48 kHz, then 8 kHz (the most a 44.1 kHz table can hold), then 44.1 kHz (none), then no device, with no
+        // Update between the changes.
+        using var rig = new Rig(new ScriptedOutputs().Then(48_000).Then(8_000).Then(44_100).ThenNoDevice());
         rig.Play(Ramp(96_000, 44_100));
+        var counted = rig.Engine.BytesHeld;
+        Assert.True(counted >= ResampleTable.WorstBytesFrom(44_100) + Resampler.WorstBytesFrom(44_100));
+        Assert.Equal(ResampleTable.BytesFor(44_100, 8_000), ResampleTable.WorstBytesFrom(44_100));
         rig.Settle();
-        var at48 = rig.Engine.BytesHeld;
         rig.Pull(1024);
-        rig.Output.Lost = true;
-        rig.Settle();
-        // At 44.1 kHz the source needs no table, and its resampler only copies.
-        var expected = at48 - ResampleTable.BytesFor(44_100, 48_000) - Resampler.BytesFor(44_100, 48_000) + Resampler.BytesFor(44_100, 44_100);
-        Assert.Equal(expected, rig.Engine.BytesHeld);
+        for (var i = 0; i < 3; i++)
+        {
+            rig.Output.Lost = true;
+            rig.Engine.Step();
+        }
+
+        rig.Engine.Update();
+        Assert.IsType<AudioOutputState.NoDevice>(rig.Engine.Output);
+        Assert.Equal(counted, rig.Engine.BytesHeld);
     }
 
     [Fact]
@@ -252,12 +260,12 @@ public class LifecycleTests
         Assert.IsType<PlayResult.OverBudget>(rig.Engine.Play(Ramp(100, 48_000)));
         rig.Settle();
         rig.Pull(1024);
-        Assert.Equal(8, rig.Engine.TablesCounted);
+        Assert.Equal(8, rig.Engine.RatesCounted);
         rig.Output.Lost = true;
         rig.Settle();
         rig.Pull(1024);
         Assert.Equal(96_000, Assert.IsType<AudioOutputState.Running>(rig.Engine.Output).Rate.Hertz);
-        Assert.Equal(8, rig.Engine.TablesCounted);
+        Assert.Equal(8, rig.Engine.RatesCounted);
         Assert.InRange(rig.Engine.Worker.TablesHeld, 1, 8);
     }
 
@@ -360,26 +368,6 @@ public class LifecycleTests
         rig.Pull(2048);
         var playing = Assert.IsType<VoiceState.Playing>(rig.Engine.State(voice));
         Assert.True(playing.Heard > TimeSpan.FromSeconds(0.3), $"heard {playing.Heard}");
-    }
-
-    [Fact]
-    public void A_rate_change_is_counted_even_when_its_output_is_gone_by_the_next_update()
-    {
-        using var rig = new Rig(new ScriptedOutputs().Then(48_000).Then(8_000).ThenNoDevice());
-        rig.Play(Ramp(96_000, 44_100));
-        rig.Settle();
-        var at48 = rig.Engine.BytesHeld;
-        rig.Pull(1024);
-        rig.Output.Lost = true;
-        rig.Engine.Step();
-        Assert.Equal(8_000, rig.Output.Rate);
-        rig.Output.Lost = true;
-        rig.Engine.Step();
-        rig.Engine.Update();
-        Assert.IsType<AudioOutputState.NoDevice>(rig.Engine.Output);
-        var expected = at48 - ResampleTable.BytesFor(44_100, 48_000) - Resampler.BytesFor(44_100, 48_000)
-                       + ResampleTable.BytesFor(44_100, 8_000) + Resampler.BytesFor(44_100, 8_000);
-        Assert.Equal(expected, rig.Engine.BytesHeld);
     }
 
     [Fact]
