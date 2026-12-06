@@ -198,13 +198,13 @@ oldest held. The output reports which
 output frame is being heard now, each against its own clock, the mapping restarted whenever its stream restarts:
 
 - WASAPI: `IAudioClock::GetPosition` (with its QPC time), scaled from its frequency.
-- Core Audio: the render callback's `AudioTimeStamp` is when its first frame is due at the hardware; its host time
-  (required valid, `kAudioTimeStampHostTimeValid`, else the last good mapping carried on) is converted to nanoseconds by
-  `mach_timebase_info`, and to it are added only the delays after that point: the unit's own
-  (`kAudioUnitProperty_Latency`, seconds) and the device's and stream's (`kAudioDevicePropertyLatency`,
-  `kAudioStreamPropertyLatency`, frames at the **device's** rate, `kAudioDevicePropertyNominalSampleRate`). The I/O
-  buffer and safety offset are already inside the timestamp and aren't added again. These are read on the control
-  thread when the output opens or changes, never in the callback.
+- Core Audio: frames rendered less the latency, in the output's frames: the device's latency, safety offset and I/O
+  buffer and its first stream's latency (frames at the **device's** rate, `kAudioDevicePropertyNominalSampleRate`,
+  converted), and the unit's own (`kAudioUnitProperty_Latency`, seconds). Read on the control thread when the output
+  opens and starts, and again whenever the buffer size, latency or safety offset says it changed; never in the
+  callback. Accurate to about one I/O buffer, since what is heard is taken as the buffer's start throughout it; the
+  callback's `AudioTimeStamp` host time would place it within the buffer, and is the refinement if previews ever need
+  it.
 - PulseAudio: frames written less `pa_simple_get_latency`.
 - ALSA: frames written less `snd_pcm_delay`.
 - None: frames rendered, on a clock.
@@ -222,8 +222,8 @@ counts it. Where an OS reports latency short (some Bluetooth), the time runs ahe
 
 ## Signal
 
-- **Format**: the mixer is 32-bit float stereo at the output's rate (WASAPI's mix format's rate; 48 kHz for Core
-  Audio's unit, PulseAudio and ALSA, which convert to the device).
+- **Format**: the mixer is 32-bit float stereo at the output's rate (WASAPI's mix format's rate; the device's own rate for
+  Core Audio, 48 kHz where that is past 8 to 192 kHz; 48 kHz for PulseAudio and ALSA, which convert to the device).
 - **Channels**: a source's channels are named first (a WAV's speaker mask; Vorbis's order from its spec for 1 to 8;
   else mono and stereo only), then folded to stereo by fixed matrices for mono, stereo, 3.0, quad, 5.0, 5.1, 6.1 and
   7.1 (ITU-R BS.775 coefficients, LFE dropped). More than two channels in no known layout is `Unsupported(layout)`.
@@ -267,25 +267,30 @@ native code would end the process, so one becomes `Failed(why)` and silence.
 - **macOS, Core Audio's default output unit** (`kAudioUnitSubType_DefaultOutput`, which follows the system's default;
   `Output/CoreAudio/`). On the control thread: the unit's current device, its nominal rate (8 to 192 kHz, else 48 kHz),
   its latency in frames (the device's latency, safety offset and buffer, and its first output stream's latency) and
-  name; stream format on the **input** scope, element 0, linear PCM float, packed, interleaved, 2 channels, **at the
-  device's own rate**, so the unit converts only channels and our resampler is the only one; render callback set;
-  `AudioUnitInitialize`; listeners added; then, once the mixer is attached and the gate open, `AudioOutputUnitStart`,
+  name, each listened to before it is read (the default device before the unit is even made), so a change at any
+  moment after is seen; stream format on the **input** scope, element 0, linear PCM float, packed, interleaved, 2
+  channels, **at the device's own rate**, so the unit converts only channels and our resampler is the only one; render callback set;
+  `AudioUnitInitialize`; the latency read; then, once the mixer is attached and the gate open, `AudioOutputUnitStart`,
   and the latency read again (starting may change the device's buffer). The callback renders whatever frame count it
   is asked for straight into Core Audio's buffer (the mixer needs no scratch of its own), only as many as the buffer
   holds; a buffer list that isn't one interleaved stereo buffer is silence, flagged as such. What is heard is what was
-  rendered less the latency. Listeners (the system's default output device; the device's nominal rate and whether it
-  is alive) make the output lost, and the control thread opens a fresh one, which the hand-over continues from where
-  each voice was heard; the device's processor overload is counted (`Discontinuities`), and a jump in the callback's
+  rendered less the latency, counted at the device's rate and converted, plus the unit's own. Listeners (the system's
+  default output device; the device's nominal rate and whether it is alive) make the output lost; the device's buffer
+  size, latency and safety offset have the control thread read the latency again (`IOutput.Refresh`, each step) and say
+  it; properties Core Audio passes that weren't listened for are ignored. A lost output is closed and the control
+  thread opens a fresh one, which the hand-over continues from where each voice was heard; the device's processor overload is counted (`Discontinuities`), and a jump in the callback's
   sample time too (`ClockJumps`). The listeners write only to a small block of native memory, never freed (Core Audio
-  doesn't say when a removed listener has finished running), so a late one never touches freed memory. Closing
-  unlistens, stops, uninitializes and disposes on a thread of its own: a call that never returns (`coreaudiod` hung) is
-  abandoned after 2 s, and the handle the callback finds the output by is then never freed, so a late callback finds a
-  shut gate and plays silence. A unit that won't start is closed and tried again after the usual wait, not at once.
+  doesn't say when a removed listener has finished running), so a late one never touches freed memory. Every unit
+  made, opened or not (a failed open too), is let go of the same way: on a thread of its own, unlistened, then stopped
+  and uninitialized if it was initialized, then disposed; a call that never returns (`coreaudiod` hung) is abandoned
+  after 2 s. The handle the callback finds the output by is freed only when the dispose returned success, since only
+  then can the callback not run again; otherwise it is kept for good, so a late callback finds a shut gate and plays
+  silence. A unit that won't start is closed and tried again after the usual wait, not at once.
   Reached through `AudioToolbox`, `CoreAudio` and `CoreFoundation` by their paths in `/System/Library/Frameworks`, as
   `MacOsWindowPlatform` reaches `libobjc`, every argument blittable. Output needs no permission or entitlement (only
   input would).
 - **Any output's callback** renders through the `Renderer`, which never throws: an exception from the mix becomes
-  silence and a fault the control thread sees, and it fails the engine with that reason (`Failed(why)`), as a render
+  silence and a fault the control thread sees (the exception kept as it is; its words are made on the control thread), and it fails the engine with that reason (`Failed(why)`), as a render
   stuck in the gate does. Out of the callback it would escape into native code and end the process.
 - **Linux, PulseAudio else ALSA.** `libpulse-simple.so.0`: `pa_simple_new` (float32le, stereo, 48 kHz, a 40 ms target
   length); `pa_simple_write` on our thread, the only thread that touches the handle. Its calls can block on a server

@@ -9,7 +9,7 @@ namespace ZGF.Audio.Tests;
 internal sealed unsafe class FakeCoreAudio : ICoreAudioCalls
 {
     private readonly Lock _lock = new();
-    private readonly List<(uint Object, uint Selector, nint Proc, nint Data)> _listeners = [];
+    private readonly List<(uint Object, uint Selector, uint Scope, nint Proc, nint Data)> _listeners = [];
     private nint _render;
     private nint _refCon;
     private nint _nextUnit = 100;
@@ -20,12 +20,20 @@ internal sealed unsafe class FakeCoreAudio : ICoreAudioCalls
     public int RateStatus;
     public double Rate = 48_000;
     public int Latency;
+    public double UnitSeconds;
     public string Name = "Fake Speakers";
     public int InitializeStatus;
     public int StartStatus;
+    public int DisposeStatus;
+
+    /// <summary>Runs as the unit initializes: something changing meanwhile.</summary>
+    public Action? DuringInitialize;
 
     /// <summary>While set, a stop waits for it: Core Audio's daemon not answering.</summary>
     public ManualResetEventSlim? HoldStop;
+
+    /// <summary>While set, a dispose waits for it.</summary>
+    public ManualResetEventSlim? HoldDispose;
 
     public List<string> Log { get; } = [];
 
@@ -85,6 +93,12 @@ internal sealed unsafe class FakeCoreAudio : ICoreAudioCalls
         return 0;
     }
 
+    public int UnitLatency(nint unit, out double seconds)
+    {
+        seconds = UnitSeconds;
+        return 0;
+    }
+
     public string DeviceName(uint device)
     {
         Say("Name");
@@ -110,6 +124,7 @@ internal sealed unsafe class FakeCoreAudio : ICoreAudioCalls
     public int Initialize(nint unit)
     {
         Say("Initialize");
+        DuringInitialize?.Invoke();
         return InitializeStatus;
     }
 
@@ -135,28 +150,30 @@ internal sealed unsafe class FakeCoreAudio : ICoreAudioCalls
     public int Dispose(nint unit)
     {
         Teardown("Dispose");
-        return 0;
+        HoldDispose?.Wait();
+        return DisposeStatus;
     }
 
-    public int Listen(uint objectId, uint selector, delegate* unmanaged<uint, uint, PropertyAddress*, nint, int> proc,
-        nint clientData)
+    public int Listen(uint objectId, uint selector, uint scope,
+        delegate* unmanaged<uint, uint, PropertyAddress*, nint, int> proc, nint clientData)
     {
         Say($"Listen {Code(selector)}");
         lock (_lock)
         {
-            _listeners.Add((objectId, selector, (nint)proc, clientData));
+            _listeners.Add((objectId, selector, scope, (nint)proc, clientData));
         }
 
         return 0;
     }
 
-    public int Unlisten(uint objectId, uint selector, delegate* unmanaged<uint, uint, PropertyAddress*, nint, int> proc,
-        nint clientData)
+    public int Unlisten(uint objectId, uint selector, uint scope,
+        delegate* unmanaged<uint, uint, PropertyAddress*, nint, int> proc, nint clientData)
     {
         Teardown($"Unlisten {Code(selector)}");
         lock (_lock)
         {
-            _listeners.RemoveAll(l => l.Object == objectId && l.Selector == selector && l.Data == clientData);
+            _listeners.RemoveAll(l => l.Object == objectId && l.Selector == selector && l.Scope == scope
+                                      && l.Data == clientData);
         }
 
         return 0;
@@ -172,20 +189,27 @@ internal sealed unsafe class FakeCoreAudio : ICoreAudioCalls
     }
 
     /// <summary>Tells every listener for <paramref name="selector"/> that it changed, as Core Audio's notification thread
-    /// would.</summary>
-    public void Change(uint selector)
+    /// would, passing <paramref name="alsoSaid"/> in the same call: properties it may report though they weren't
+    /// listened for.</summary>
+    public void Change(uint selector, params uint[] alsoSaid)
     {
-        List<(uint Object, uint Selector, nint Proc, nint Data)> listeners;
+        List<(uint Object, uint Selector, uint Scope, nint Proc, nint Data)> listeners;
         lock (_lock)
         {
             listeners = _listeners.FindAll(l => l.Selector == selector);
         }
 
+        var addresses = stackalloc PropertyAddress[1 + alsoSaid.Length];
+        addresses[0] = new PropertyAddress(selector, ObjectScopeGlobal);
+        for (var i = 0; i < alsoSaid.Length; i++)
+        {
+            addresses[i + 1] = new PropertyAddress(alsoSaid[i], ObjectScopeGlobal);
+        }
+
         foreach (var listener in listeners)
         {
-            var address = new PropertyAddress(selector, ObjectScopeGlobal);
-            ((delegate* unmanaged<uint, uint, PropertyAddress*, nint, int>)listener.Proc)(listener.Object, 1, &address,
-                listener.Data);
+            ((delegate* unmanaged<uint, uint, PropertyAddress*, nint, int>)listener.Proc)(listener.Object,
+                (uint)(1 + alsoSaid.Length), addresses, listener.Data);
         }
     }
 

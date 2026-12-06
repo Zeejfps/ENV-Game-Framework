@@ -15,9 +15,12 @@ internal unsafe interface ICoreAudioCalls
 
     int NominalRate(uint device, out double rate);
 
-    /// <summary>Frames between one rendered and its being heard: the device's latency, safety offset and buffer, and its
-    /// first output stream's latency.</summary>
+    /// <summary>Device frames between one rendered and its being heard: the device's latency, safety offset and buffer,
+    /// and its first output stream's latency.</summary>
     int LatencyFrames(uint device, out int frames);
+
+    /// <summary>The unit's own latency (its converter's), in seconds.</summary>
+    int UnitLatency(nint unit, out double seconds);
 
     /// <summary>The device's name, or "" if it has none to give.</summary>
     string DeviceName(uint device);
@@ -38,11 +41,11 @@ internal unsafe interface ICoreAudioCalls
 
     int Dispose(nint unit);
 
-    int Listen(uint objectId, uint selector, delegate* unmanaged<uint, uint, PropertyAddress*, nint, int> proc,
-        nint clientData);
+    int Listen(uint objectId, uint selector, uint scope,
+        delegate* unmanaged<uint, uint, PropertyAddress*, nint, int> proc, nint clientData);
 
-    int Unlisten(uint objectId, uint selector, delegate* unmanaged<uint, uint, PropertyAddress*, nint, int> proc,
-        nint clientData);
+    int Unlisten(uint objectId, uint selector, uint scope,
+        delegate* unmanaged<uint, uint, PropertyAddress*, nint, int> proc, nint clientData);
 }
 
 /// <summary>The calls, made.</summary>
@@ -110,6 +113,15 @@ internal sealed unsafe class CoreAudioCalls : ICoreAudioCalls
         return 0;
     }
 
+    public int UnitLatency(nint unit, out double seconds)
+    {
+        double value = 0;
+        var size = (uint)sizeof(double);
+        var status = AudioUnitGetProperty(unit, PropertyLatency, ScopeGlobal, 0, &value, &size);
+        seconds = value;
+        return status;
+    }
+
     public string DeviceName(uint device)
     {
         nint text = 0;
@@ -165,17 +177,17 @@ internal sealed unsafe class CoreAudioCalls : ICoreAudioCalls
 
     public int Dispose(nint unit) => AudioComponentInstanceDispose(unit);
 
-    public int Listen(uint objectId, uint selector,
+    public int Listen(uint objectId, uint selector, uint scope,
         delegate* unmanaged<uint, uint, PropertyAddress*, nint, int> proc, nint clientData)
     {
-        var address = new PropertyAddress(selector, ObjectScopeGlobal);
+        var address = new PropertyAddress(selector, scope);
         return AudioObjectAddPropertyListener(objectId, &address, proc, clientData);
     }
 
-    public int Unlisten(uint objectId, uint selector,
+    public int Unlisten(uint objectId, uint selector, uint scope,
         delegate* unmanaged<uint, uint, PropertyAddress*, nint, int> proc, nint clientData)
     {
-        var address = new PropertyAddress(selector, ObjectScopeGlobal);
+        var address = new PropertyAddress(selector, scope);
         return AudioObjectRemovePropertyListener(objectId, &address, proc, clientData);
     }
 

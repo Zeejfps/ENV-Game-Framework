@@ -46,6 +46,10 @@ internal interface IOutput
     /// device that wouldn't open is.</summary>
     string? Start();
 
+    /// <summary>Reads again what may have changed while it runs (its latency). The control thread calls it each step;
+    /// it never renders.</summary>
+    void Refresh();
+
     /// <summary>Stops and lets the device go. Only once the gate is closed; may leak what doesn't let go in time, never
     /// frees it while in use.</summary>
     void Close();
@@ -90,6 +94,10 @@ internal sealed class NullOutput(Renderer renderer, int rate) : IOutput
         _thread = new Thread(Run) { IsBackground = true, Name = "zgf-audio-null" };
         _thread.Start();
         return null;
+    }
+
+    public void Refresh()
+    {
     }
 
     public void Close()

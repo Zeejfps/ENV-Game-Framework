@@ -76,12 +76,12 @@ internal sealed class AudioApp(AudioEngine audio) : ImmediateGuiApp<DefaultUiSta
         {
             if (ui.Button(t.ActionOpen, id: "open", enabled: !_opening))
             {
-                ui.PickFile(t.OpenTitle, null, [new FileFilter("WAV", ["*.wav"])], path => Open(ui, path));
+                ui.PickFile(t.OpenTitle, null, [new FileFilter("WAV", ["*.wav"])], path => OpenFile(ui, path));
             }
 
             if (ui.Button(t.ActionTone, id: "tone", enabled: !_opening))
             {
-                Open(ui, "440 Hz", Tone.Wav(440, TimeSpan.FromSeconds(3)));
+                OpenTone(ui);
             }
 
             ui.Checkbox(t.Loop, ref _loop, id: "loop");
@@ -119,18 +119,56 @@ internal sealed class AudioApp(AudioEngine audio) : ImmediateGuiApp<DefaultUiSta
         }
     }
 
-    private void Open(Ui ui, string path)
+    /// <summary>Reads the file off the UI thread, refusing one past the opener's size before reading it, and saying why
+    /// one can't be read rather than throwing.</summary>
+    private async void OpenFile(Ui ui, string path)
     {
-        Open(ui, Path.GetFileName(path), File.ReadAllBytes(path));
+        var t = Strings.For(Locale.En);
+        _opening = true;
+        _problem = null;
+        try
+        {
+            await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1, useAsync: true);
+            if (file.Length > audio.Opener.Limits.MostBytes)
+            {
+                _problem = t.SourceFailed($"larger than {audio.Opener.Limits.MostBytes / (1024 * 1024)} MB");
+                return;
+            }
+
+            var bytes = new byte[file.Length];
+            await file.ReadExactlyAsync(bytes);
+            await Open(Path.GetFileName(path), bytes);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _problem = t.SourceFailed(e.Message);
+        }
+        finally
+        {
+            _opening = false;
+            ui.RequestFrame();
+        }
     }
 
-    private async void Open(Ui ui, string name, byte[] bytes)
+    private async void OpenTone(Ui ui)
     {
         _opening = true;
         _problem = null;
+        try
+        {
+            await Open("440 Hz", Tone.Wav(440, TimeSpan.FromSeconds(3)));
+        }
+        finally
+        {
+            _opening = false;
+            ui.RequestFrame();
+        }
+    }
+
+    private async Task Open(string name, byte[] bytes)
+    {
         var t = Strings.For(Locale.En);
         var opened = await audio.Opener.OpenAsync(bytes);
-        _opening = false;
         switch (opened)
         {
             case AudioOpen.Opened ok:
@@ -150,8 +188,6 @@ internal sealed class AudioApp(AudioEngine audio) : ImmediateGuiApp<DefaultUiSta
             default:
                 throw new InvalidOperationException($"Unknown open result {opened}.");
         }
-
-        ui.RequestFrame();
     }
 
     private void Play(AudioSource source)

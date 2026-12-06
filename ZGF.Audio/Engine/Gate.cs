@@ -59,10 +59,11 @@ internal sealed class Gate
 /// <summary>What an output calls to fill its buffer: the mix, if the gate lets it in, else silence.</summary>
 internal sealed class Renderer(Mixer mixer, Gate gate)
 {
-    private string? _fault;
+    private Exception? _fault;
 
-    /// <summary>Why a render threw, if one did: the control thread then fails the engine. Any thread may read it.</summary>
-    public string? Fault => Volatile.Read(ref _fault);
+    /// <summary>Why a render threw, if one did: the control thread then fails the engine. Any thread may read it; the
+    /// words are made by the reader, never on the audio thread.</summary>
+    public string? Fault => Volatile.Read(ref _fault) is Exception e ? $"The audio mixer failed: {e.Message}" : null;
 
     /// <summary>Fills <paramref name="stereo"/>; <paramref name="heard"/> is the frame of this output heard now, counted
     /// from its first render, or −1 if it can't say. Never throws: it is called from the OS's audio thread, where an
@@ -84,7 +85,7 @@ internal sealed class Renderer(Mixer mixer, Gate gate)
         catch (Exception e)
         {
             stereo.Clear();
-            Interlocked.CompareExchange(ref _fault, $"The audio mixer failed: {e.Message}", null);
+            Interlocked.CompareExchange(ref _fault, e, null);
         }
         finally
         {

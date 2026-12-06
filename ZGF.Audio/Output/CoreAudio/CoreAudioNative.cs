@@ -15,6 +15,7 @@ internal static unsafe class CoreAudioNative
     public const uint ManufacturerApple = 0x6170706c; // 'appl'
 
     public const uint PropertyStreamFormat = 8;
+    public const uint PropertyLatency = 12;
     public const uint PropertySetRenderCallback = 23;
     public const uint PropertyCurrentDevice = 2000;
     public const uint ScopeGlobal = 0;

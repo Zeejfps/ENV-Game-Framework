@@ -1,5 +1,5 @@
-using ZGF.Audio.Engine;
 using System.Runtime.InteropServices;
+using ZGF.Audio.Engine;
 using static ZGF.Audio.Output.CoreAudio.CoreAudioNative;
 
 namespace ZGF.Audio.Output.CoreAudio;
@@ -7,33 +7,44 @@ namespace ZGF.Audio.Output.CoreAudio;
 /// <summary>Opens Core Audio's default output unit.</summary>
 internal sealed class CoreAudioOutputs(ICoreAudioCalls calls, TimeSpan teardownWait) : IOutputs
 {
-    public OutputOpen Open(Renderer renderer) => CoreAudioOutput.Open(calls, renderer, teardownWait);
+    public OutputOpen Open(Renderer renderer) => new CoreAudioOutput(calls, renderer, teardownWait).Open();
 }
 
 /// <summary>One default output unit, given float stereo at the device's own rate (so the unit has nothing to convert
-/// but channels), rendering through its callback on Core Audio's thread. A change of default device, of the device's
-/// rate, or the device dying makes it <see cref="Lost"/>, and the control thread opens a fresh one.</summary>
+/// but channels), rendering through its callback on Core Audio's thread. Each fact it reads is listened to before it is
+/// read, so a change at any moment after is seen: a change of default device, of the device's rate, or the device
+/// dying makes it <see cref="Lost"/> and the control thread opens a fresh one; a change in what makes up its latency is
+/// read again on the control thread (<see cref="Refresh"/>). Every unit it makes, opened or not, is let go of by
+/// <see cref="Release"/>, on a thread of its own and within a wait.</summary>
 internal sealed unsafe class CoreAudioOutput : IOutput
 {
     private const int FallbackRate = 48_000;
 
     /// <summary>What the property listeners say, in native memory: Core Audio doesn't say when a listener removed has
-    /// finished running, so this is never freed (two ints per output opened) and a late one never writes to freed
+    /// finished running, so this is never freed (three ints per output opened) and a late one never writes to freed
     /// memory.</summary>
     private struct Signals
     {
         public int Lost;
+        public int LatencyStale;
         public int Overloads;
     }
 
     private readonly ICoreAudioCalls _calls;
     private readonly Renderer _renderer;
     private readonly TimeSpan _teardownWait;
-    private readonly nint _unit;
-    private readonly uint _device;
     private readonly Signals* _signals;
-    private readonly List<(uint Object, uint Selector)> _listening = [];
+    private readonly List<(uint Object, uint Selector, uint Scope)> _listening = [];
+    private nint _unit;
+    private bool _initialized;
+    private uint _device;
+
+    /// <summary>The device's own rate, which its latency is counted at; 0 if it wouldn't say.</summary>
+    private double _deviceRate;
+
+    /// <summary>The handle the callback finds this by, once made; freed only when the unit is known disposed.</summary>
     private GCHandle _self;
+
     private int _latencyFrames;
 
     // The render callback's own, on Core Audio's thread.
@@ -41,23 +52,17 @@ internal sealed unsafe class CoreAudioOutput : IOutput
     private double _expectedSampleTime = -1;
     private long _clockJumps;
 
-    private CoreAudioOutput(ICoreAudioCalls calls, Renderer renderer, TimeSpan teardownWait, nint unit, uint device,
-        int rate, int latencyFrames, string name)
+    public CoreAudioOutput(ICoreAudioCalls calls, Renderer renderer, TimeSpan teardownWait)
     {
         _calls = calls;
         _renderer = renderer;
         _teardownWait = teardownWait;
-        _unit = unit;
-        _device = device;
-        Rate = rate;
-        Device = name;
-        _latencyFrames = latencyFrames;
         _signals = (Signals*)NativeMemory.AllocZeroed((nuint)sizeof(Signals));
     }
 
-    public string Device { get; }
+    public string Device { get; private set; } = "";
 
-    public int Rate { get; }
+    public int Rate { get; private set; } = FallbackRate;
 
     public TimeSpan Latency => TimeSpan.FromSeconds((double)Volatile.Read(ref _latencyFrames) / Rate);
 
@@ -67,45 +72,51 @@ internal sealed unsafe class CoreAudioOutput : IOutput
 
     public long ClockJumps => Interlocked.Read(ref _clockJumps);
 
-    /// <summary>Opens the default output unit as far as starting it: its device, rate and latency read, our format and
-    /// callback set, initialized, and listened to. On the control thread.</summary>
-    public static OutputOpen Open(ICoreAudioCalls calls, Renderer renderer, TimeSpan teardownWait)
+    /// <summary>Makes the default output unit ready to start: its device found and listened to, the device's rate,
+    /// name and latency read, our format and callback set, initialized. On the control thread. Whatever it made before
+    /// a step failed is released.</summary>
+    public OutputOpen Open()
     {
-        var status = calls.NewDefaultOutput(out var unit);
-        if (status != 0 || unit == 0)
+        // The default device first: a change from here on, even before the unit picks its device, is seen.
+        Listen(SystemObject, DefaultOutputDevice, ObjectScopeGlobal);
+        var status = _calls.NewDefaultOutput(out _unit);
+        if (status != 0 || _unit == 0)
         {
+            _unit = 0;
+            Release();
             return new OutputOpen.NoDevice($"There's no audio output ({Describe(status)}).");
         }
 
-        status = calls.CurrentDevice(unit, out var device);
-        if (status != 0 || device == UnknownObject)
+        status = _calls.CurrentDevice(_unit, out _device);
+        if (status != 0 || _device == UnknownObject)
         {
-            calls.Dispose(unit);
+            Release();
             return new OutputOpen.NoDevice("There's no audio output device.");
         }
 
-        var rate = FallbackRate;
-        if (calls.NominalRate(device, out var nominal) == 0 && SampleRate.TryOf((long)Math.Round(nominal), out var fits))
+        // The device's facts are listened to before they are read.
+        Listen(_device, NominalSampleRate, ObjectScopeGlobal);
+        Listen(_device, DeviceIsAlive, ObjectScopeGlobal);
+        Listen(_device, ProcessorOverload, ObjectScopeGlobal);
+        Listen(_device, BufferFrameSize, ObjectScopeGlobal);
+        Listen(_device, CoreAudioNative.Latency, ObjectScopeOutput);
+        Listen(_device, SafetyOffset, ObjectScopeOutput);
+        if (_calls.NominalRate(_device, out var nominal) == 0 && nominal > 0)
         {
-            rate = fits.Hertz;
+            _deviceRate = nominal;
+            if (SampleRate.TryOf((long)Math.Round(nominal), out var fits))
+            {
+                Rate = fits.Hertz;
+            }
         }
 
-        // A device that won't say its latency is taken to have none: positions then run that much ahead.
-        var latency = calls.LatencyFrames(device, out var frames) == 0 ? frames : 0;
-        var output = new CoreAudioOutput(calls, renderer, teardownWait, unit, device, rate, latency,
-            calls.DeviceName(device));
-        return output.Prepare();
-    }
-
-    private OutputOpen Prepare()
-    {
+        Device = _calls.DeviceName(_device);
         _self = GCHandle.Alloc(this);
-        var refCon = GCHandle.ToIntPtr(_self);
-        var status = _calls.SetFormat(_unit, Rate);
+        status = _calls.SetFormat(_unit, Rate);
         var step = "set its format";
         if (status == 0)
         {
-            status = _calls.SetRenderCallback(_unit, &OnRender, refCon);
+            status = _calls.SetRenderCallback(_unit, &OnRender, GCHandle.ToIntPtr(_self));
             step = "set its callback";
         }
 
@@ -117,26 +128,13 @@ internal sealed unsafe class CoreAudioOutput : IOutput
 
         if (status != 0)
         {
-            // Nothing renders yet, so all of it can go now.
-            _calls.Dispose(_unit);
-            _self.Free();
+            Release();
             return new OutputOpen.Failed($"The audio output \"{Device}\" couldn't {step} ({Describe(status)}).");
         }
 
-        // A listener that can't be added only means a change it would have seen is missed.
-        Listen(SystemObject, DefaultOutputDevice);
-        Listen(_device, NominalSampleRate);
-        Listen(_device, DeviceIsAlive);
-        Listen(_device, ProcessorOverload);
+        _initialized = true;
+        ReadLatency();
         return new OutputOpen.Opened(this);
-    }
-
-    private void Listen(uint objectId, uint selector)
-    {
-        if (_calls.Listen(objectId, selector, &OnChange, (nint)_signals) == 0)
-        {
-            _listening.Add((objectId, selector));
-        }
     }
 
     public string? Start()
@@ -147,36 +145,83 @@ internal sealed unsafe class CoreAudioOutput : IOutput
             return $"The audio output \"{Device}\" couldn't start ({Describe(status)}).";
         }
 
-        // Starting may change the device's buffer, so its latency is read again.
-        if (_calls.LatencyFrames(_device, out var frames) == 0)
-        {
-            Volatile.Write(ref _latencyFrames, frames);
-        }
-
+        // Starting may change the device's buffer.
+        ReadLatency();
         return null;
     }
 
-    /// <summary>Stops the unit and lets it go, on a thread of its own: a call into Core Audio that never returns (its
-    /// daemon hung) is abandoned after the wait, and the handle the callback finds us by is then never freed.</summary>
-    public void Close()
+    public void Refresh()
     {
+        if (Interlocked.Exchange(ref _signals->LatencyStale, 0) != 0)
+        {
+            ReadLatency();
+        }
+    }
+
+    public void Close() => Release();
+
+    /// <summary>Frames between one rendered and its being heard, in this output's frames: the device's, counted at its
+    /// own rate, and the unit's converter's.</summary>
+    private void ReadLatency()
+    {
+        double seconds = 0;
+        if (_calls.LatencyFrames(_device, out var frames) == 0)
+        {
+            seconds += frames / (_deviceRate > 0 ? _deviceRate : Rate);
+        }
+
+        // A unit that won't say its own is taken to have none.
+        if (_calls.UnitLatency(_unit, out var unit) == 0 && unit > 0 && double.IsFinite(unit))
+        {
+            seconds += unit;
+        }
+
+        Volatile.Write(ref _latencyFrames, (int)Math.Min(int.MaxValue, Math.Round(seconds * Rate)));
+    }
+
+    private void Listen(uint objectId, uint selector, uint scope)
+    {
+        // One that can't be added only means a change it would have seen is missed.
+        if (_calls.Listen(objectId, selector, scope, &OnChange, (nint)_signals) == 0)
+        {
+            _listening.Add((objectId, selector, scope));
+        }
+    }
+
+    /// <summary>Lets go of all this made, whether it opened or not, on a thread of its own: the listeners, then the unit
+    /// (stopped, uninitialized, disposed). A call into Core Audio that never returns (its daemon hung) is abandoned
+    /// after the wait. The handle the callback finds this by is freed only once the unit is disposed, which is when
+    /// the callback can't run again; otherwise it is kept, so a late callback finds a shut gate and plays
+    /// silence.</summary>
+    private void Release()
+    {
+        var disposed = 0;
         using var done = new ManualResetEventSlim();
         var teardown = new Thread(() =>
         {
             for (var i = _listening.Count - 1; i >= 0; i--)
             {
-                _calls.Unlisten(_listening[i].Object, _listening[i].Selector, &OnChange, (nint)_signals);
+                var (objectId, selector, scope) = _listening[i];
+                _calls.Unlisten(objectId, selector, scope, &OnChange, (nint)_signals);
             }
 
-            _calls.Stop(_unit);
-            _calls.Uninitialize(_unit);
-            _calls.Dispose(_unit);
+            if (_unit != 0 && _initialized)
+            {
+                // Their failures change nothing: only the dispose decides whether the callback can run again.
+                _calls.Stop(_unit);
+                _calls.Uninitialize(_unit);
+            }
+
+            if (_unit == 0 || _calls.Dispose(_unit) == 0)
+            {
+                Volatile.Write(ref disposed, 1);
+            }
+
             done.Set();
         }) { IsBackground = true, Name = "zgf-audio-coreaudio-close" };
         teardown.Start();
-        if (done.Wait(_teardownWait))
+        if (done.Wait(_teardownWait) && Volatile.Read(ref disposed) == 1 && _self.IsAllocated)
         {
-            // Disposed: the callback can't run again.
             _self.Free();
         }
     }
@@ -227,19 +272,28 @@ internal sealed unsafe class CoreAudioOutput : IOutput
         return 0;
     }
 
+    /// <summary>What changed, by selector: Core Audio may pass properties not listened for, which are ignored.</summary>
     [UnmanagedCallersOnly]
     private static int OnChange(uint objectId, uint count, PropertyAddress* addresses, nint clientData)
     {
         var signals = (Signals*)clientData;
         for (var i = 0; i < count; i++)
         {
-            if (addresses[i].Selector == ProcessorOverload)
+            switch (addresses[i].Selector)
             {
-                Interlocked.Increment(ref signals->Overloads);
-            }
-            else
-            {
-                Interlocked.Exchange(ref signals->Lost, 1);
+                case DefaultOutputDevice:
+                case NominalSampleRate:
+                case DeviceIsAlive:
+                    Interlocked.Exchange(ref signals->Lost, 1);
+                    break;
+                case BufferFrameSize:
+                case CoreAudioNative.Latency:
+                case SafetyOffset:
+                    Interlocked.Exchange(ref signals->LatencyStale, 1);
+                    break;
+                case ProcessorOverload:
+                    Interlocked.Increment(ref signals->Overloads);
+                    break;
             }
         }
 

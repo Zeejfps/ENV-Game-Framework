@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using ZGF.Audio.Output.CoreAudio;
 using static ZGF.Audio.Output.CoreAudio.CoreAudioNative;
 
@@ -69,8 +70,9 @@ public class CoreAudioTests
         Assert.Equal(44_100, running.Rate.Hertz);
         Assert.Equal(TimeSpan.FromMilliseconds(10), running.Latency);
         Assert.Equal(
-            ["New", "CurrentDevice", "NominalRate", "Latency", "Name", "SetFormat 44100", "SetRenderCallback", "Initialize",
-             "Listen dOut", "Listen nsrt", "Listen livn", "Listen over", "Start", "Latency"],
+            ["Listen dOut", "New", "CurrentDevice", "Listen nsrt", "Listen livn", "Listen over", "Listen fsiz", "Listen ltnc",
+             "Listen saft", "NominalRate", "Name", "SetFormat 44100", "SetRenderCallback", "Initialize", "Latency", "Start",
+             "Latency"],
             rig.Fake.Log);
     }
 
@@ -188,7 +190,7 @@ public class CoreAudioTests
         rig.Fake.Change(DefaultOutputDevice);
         rig.Settle();
         Assert.Equal(2, rig.Fake.Log.Count(c => c == "New"));
-        Assert.Equal(4, rig.Fake.Listening);
+        Assert.Equal(7, rig.Fake.Listening);
         Assert.IsType<AudioOutputState.Running>(rig.Engine.Output);
         rig.Pull(2048);
         var after = Assert.IsType<VoiceState.Playing>(rig.Engine.State(voice)).Heard;
@@ -236,7 +238,8 @@ public class CoreAudioTests
         Assert.IsType<VoiceState.Ended>(rig.Engine.State(voice));
         rig.Settle();
         Assert.IsType<AudioOutputState.Idle>(rig.Engine.Output);
-        Assert.Equal(["Unlisten over", "Unlisten livn", "Unlisten nsrt", "Unlisten dOut", "Stop", "Uninitialize", "Dispose"],
+        Assert.Equal(["Unlisten saft", "Unlisten ltnc", "Unlisten fsiz", "Unlisten over", "Unlisten livn", "Unlisten nsrt",
+                "Unlisten dOut", "Stop", "Uninitialize", "Dispose"],
             rig.Fake.Log.SkipWhile(c => !c.StartsWith("Unlisten", StringComparison.Ordinal)));
         Assert.All(rig.Fake.TeardownThreads, name => Assert.Equal("zgf-audio-coreaudio-close", name));
         Assert.Equal(0, rig.Fake.Listening);
@@ -310,6 +313,116 @@ public class CoreAudioTests
         Assert.Contains("boom", failed.Why);
         Assert.Contains("boom", Assert.IsType<VoiceState.Failed>(rig.Engine.State(voice)).Why);
         Assert.Contains("Dispose", rig.Fake.Log);
+    }
+
+    [Fact]
+    public void A_unit_that_fails_to_dispose_keeps_the_handle_its_callback_finds_it_by()
+    {
+        var fake = new FakeCoreAudio { DisposeStatus = -1 };
+        using var rig = new CoreRig(fake);
+        rig.Play(Constant(48_000, 0.5f));
+        rig.Settle();
+        var old = fake.Callback;
+        fake.Change(DefaultOutputDevice);
+        rig.Settle();
+        Assert.Contains("Dispose", fake.Log);
+        // Not freed: the unit may still call back, and finds the old output behind its shut gate.
+        var handle = GCHandle.FromIntPtr(old.RefCon);
+        Assert.True(handle.IsAllocated);
+        Assert.IsType<CoreAudioOutput>(handle.Target);
+        var current = fake.Callback;
+        SetCallback(fake, old);
+        Assert.All(fake.Pull(256), s => Assert.Equal(0f, s));
+        SetCallback(fake, current);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void An_open_that_fails_lets_go_of_what_it_made_within_the_wait_even_if_disposing_hangs(bool noDevice)
+    {
+        using var hold = new ManualResetEventSlim();
+        var fake = new FakeCoreAudio { HoldDispose = hold };
+        if (noDevice)
+        {
+            fake.Device = UnknownObject;
+        }
+        else
+        {
+            fake.InitializeStatus = -1;
+        }
+
+        using var rig = new CoreRig(fake, teardownWait: TimeSpan.FromMilliseconds(100));
+        rig.Play(Constant(48_000, 0.5f));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        rig.Settle();
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(1), $"Opening took {clock.Elapsed}.");
+        Assert.IsType<AudioOutputState.NoDevice>(rig.Engine.Output);
+        Assert.All(fake.TeardownThreads, name => Assert.Equal("zgf-audio-coreaudio-close", name));
+        hold.Set();
+    }
+
+    [Fact]
+    public void Properties_said_alongside_an_overload_that_werent_listened_for_change_nothing()
+    {
+        using var rig = new CoreRig(new FakeCoreAudio());
+        rig.Play(Constant(48_000, 0.5f));
+        rig.Settle();
+        rig.Fake.Change(ProcessorOverload, 0x6a756e6b /* 'junk' */, 0x6d757465 /* 'mute' */);
+        rig.Settle();
+        Assert.Equal(1, rig.Engine.Counters.Discontinuities);
+        Assert.Equal(1, rig.Fake.Log.Count(c => c == "New"));
+    }
+
+    [Fact]
+    public void A_default_device_change_while_opening_is_seen_without_another_notification()
+    {
+        var fake = new FakeCoreAudio();
+        fake.DuringInitialize = () =>
+        {
+            fake.DuringInitialize = null;
+            fake.Change(DefaultOutputDevice);
+        };
+        using var rig = new CoreRig(fake);
+        rig.Play(Constant(48_000, 0.5f));
+        rig.Settle();
+        rig.Settle();
+        Assert.Equal(2, fake.Log.Count(c => c == "New"));
+        Assert.IsType<AudioOutputState.Running>(rig.Engine.Output);
+    }
+
+    [Theory]
+    [InlineData(BufferFrameSize)]
+    [InlineData(Latency)]
+    [InlineData(SafetyOffset)]
+    public void A_change_in_what_makes_the_latency_is_read_again_and_said_without_reopening(uint selector)
+    {
+        var fake = new FakeCoreAudio();
+        using var rig = new CoreRig(fake);
+        var voice = rig.Play(Constant(48_000, 0.5f));
+        rig.Settle();
+        Assert.Equal(TimeSpan.Zero, Assert.IsType<AudioOutputState.Running>(rig.Engine.Output).Latency);
+        fake.Latency = 960;
+        fake.Change(selector);
+        rig.Settle();
+        Assert.Equal(TimeSpan.FromMilliseconds(20), Assert.IsType<AudioOutputState.Running>(rig.Engine.Output).Latency);
+        Assert.Equal(1, fake.Log.Count(c => c == "New"));
+        rig.Pull(4096);
+        Assert.Equal(TimeSpan.FromSeconds((4096 - 256 - 960) / 48_000.0),
+            Assert.IsType<VoiceState.Playing>(rig.Engine.State(voice)).Heard);
+    }
+
+    [Fact]
+    public void Latency_is_counted_at_the_devices_rate_and_the_units_own_added()
+    {
+        // 384 kHz is past what we mix at, so the unit converts from 48 kHz: 3,840 device frames are 10 ms, and its
+        // converter adds 1 ms.
+        using var rig = new CoreRig(new FakeCoreAudio { Rate = 384_000, Latency = 3_840, UnitSeconds = 0.001 });
+        rig.Play(Constant(48_000, 0.5f));
+        rig.Settle();
+        var running = Assert.IsType<AudioOutputState.Running>(rig.Engine.Output);
+        Assert.Equal(48_000, running.Rate.Hertz);
+        Assert.Equal(TimeSpan.FromMilliseconds(11), running.Latency);
     }
 
     [Theory]

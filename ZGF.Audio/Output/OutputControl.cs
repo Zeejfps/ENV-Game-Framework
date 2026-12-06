@@ -39,6 +39,7 @@ internal sealed class OutputControl
     private readonly MixerCounters _counters;
     private IOutput? _output;
     private Renderer? _renderer;
+    private TimeSpan _latencySaid;
     private long _discontinuitiesSeen;
     private long _clockJumpsSeen;
 
@@ -86,6 +87,16 @@ internal sealed class OutputControl
             }
 
             return;
+        }
+
+        if (_output != null && !_output.Lost)
+        {
+            _output.Refresh();
+            if (_output.Latency != _latencySaid)
+            {
+                _latencySaid = _output.Latency;
+                Publish(OutputKind.Running, _output.Device, _output.Rate, _latencySaid);
+            }
         }
 
         if (_output != null && _output.Lost)
@@ -170,7 +181,8 @@ internal sealed class OutputControl
                 }
 
                 _quietSince = now;
-                Publish(OutputKind.Running, _output.Device, _output.Rate, _output.Latency);
+                _latencySaid = _output.Latency;
+                Publish(OutputKind.Running, _output.Device, _output.Rate, _latencySaid);
                 break;
             case OutputOpen.NoDevice none:
                 _retryAt = now + RetryAfter;

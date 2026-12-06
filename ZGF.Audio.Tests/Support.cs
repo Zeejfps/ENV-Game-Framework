@@ -192,6 +192,10 @@ internal sealed class ScriptedOutput(Renderer renderer, int rate, int latency) :
         return null;
     }
 
+    public void Refresh()
+    {
+    }
+
     public void Close() => Closed = true;
 
     public float[] Pull(int frames)
