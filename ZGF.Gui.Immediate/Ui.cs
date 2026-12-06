@@ -533,7 +533,18 @@ public abstract partial class Ui
         }
         if (_frame % StatePruneInterval == 0)
             PruneStates();
+        GamepadUsedLastFrame = _input.GamepadUsed;
+        // So what follows the pad's use is not left waiting for the next event.
+        if (!GamepadUsedLastFrame.IsEmpty)
+            RequestUpdate();
     }
+
+    /// <summary>The gamepad buttons whose strokes the frame before this one used (<see cref="UiInput.GamepadUsed"/>):
+    /// something took them to act on them, as a button pressed with A, focus moved by the d-pad, a page turned by a
+    /// trigger. A stroke nothing took, as the d-pad at an edge, or one refused, as one a route blocks, is not among them.
+    /// For what follows what the pad did, such as a sound; known only once a frame has ended, as focus moves then, so a
+    /// frame that used any asks for the next.</summary>
+    public GamepadButtons GamepadUsedLastFrame { get; private set; }
 
     public int GetId(string label)
     {

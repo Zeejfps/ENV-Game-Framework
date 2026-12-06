@@ -81,6 +81,11 @@ public sealed class UiInput
     private readonly StringBuilder _text = new();
     private readonly List<string> _droppedFiles = new();
     private readonly List<GamepadStroke> _gamepad = new();
+
+    /// <summary>The buttons whose strokes were taken this frame to be acted on, and those refused; see
+    /// <see cref="GamepadUsed"/>.</summary>
+    private GamepadButtons _gamepadTaken;
+    private GamepadButtons _gamepadRefused;
     private readonly List<GamepadStroke> _releasedGamepad = new();
     private GamepadButtons _gamepadDown;
 
@@ -248,7 +253,41 @@ public sealed class UiInput
 
     /// <summary>Removes the gamepad stroke at <paramref name="index"/> of <see cref="Gamepad"/>, so nothing that
     /// reads the input afterwards sees it; the strokes after it move down one.</summary>
-    public void TakeGamepadAt(int index) => _gamepad.RemoveAt(index);
+    public void TakeGamepadAt(int index)
+    {
+        _gamepadTaken = _gamepadTaken.With(_gamepad[index].Button);
+        _gamepad.RemoveAt(index);
+    }
+
+    /// <summary>Removes the gamepad stroke at <paramref name="index"/> of <see cref="Gamepad"/> without acting on it, as
+    /// <see cref="RefuseGamepad"/> does.</summary>
+    public void RefuseGamepadAt(int index)
+    {
+        _gamepadRefused = _gamepadRefused.With(_gamepad[index].Button);
+        _gamepad.RemoveAt(index);
+    }
+
+    /// <summary>Whether gamepad <paramref name="button"/> went down or repeated this frame; removes its strokes, as
+    /// <see cref="TakeGamepad"/> does, but as refused, not used: nothing after sees them, and <see cref="GamepadUsed"/>
+    /// does not count them. For a stroke kept from what reads after without anything happening, as the d-pad at an end
+    /// that holds focus, or a route that blocks it.</summary>
+    public bool RefuseGamepad(GamepadButton button)
+    {
+        var refused = false;
+        for (var i = _gamepad.Count - 1; i >= 0; i--)
+        {
+            if (_gamepad[i].Button != button) continue;
+            RefuseGamepadAt(i);
+            refused = true;
+        }
+        return refused;
+    }
+
+    /// <summary>The buttons whose strokes something took this frame to act on them, through <see cref="TakeGamepad"/>,
+    /// <see cref="TakeGamepadAt"/>, <see cref="TakeActivate"/>, <see cref="TakeCancel"/> or
+    /// <see cref="TakeContextMenuKeys"/>; those only refused (<see cref="RefuseGamepad"/>) are not among them, nor those
+    /// nothing took.</summary>
+    public GamepadButtons GamepadUsed => _gamepadTaken.Except(_gamepadRefused);
 
     /// <summary>Whether gamepad <paramref name="button"/> is held down. Every pad connected counts as one.</summary>
     public bool IsGamepadDown(GamepadButton button) => !GamepadWithheld && _gamepadDown.Contains(button);
@@ -272,7 +311,7 @@ public sealed class UiInput
         for (var i = _gamepad.Count - 1; i >= 0; i--)
         {
             if (_gamepad[i].Button != button) continue;
-            _gamepad.RemoveAt(i);
+            TakeGamepadAt(i);
             taken = true;
         }
         return taken;
@@ -429,6 +468,8 @@ public sealed class UiInput
     internal void WithholdGamepad()
     {
         _gamepad.Clear();
+        _gamepadTaken = GamepadButtons.None;
+        _gamepadRefused = GamepadButtons.None;
         _releasedGamepad.Clear();
         GamepadWithheld = true;
     }
@@ -613,6 +654,8 @@ public sealed class UiInput
         _keys.Clear();
         _releasedKeys.Clear();
         _gamepad.Clear();
+        _gamepadTaken = GamepadButtons.None;
+        _gamepadRefused = GamepadButtons.None;
         _releasedGamepad.Clear();
         _gamepadDown = GamepadButtons.None;
         _gamepadScroll = default;

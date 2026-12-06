@@ -108,4 +108,18 @@ public sealed class TriggerPageTests
         Assert.Equal("Page up", HintOf(frames, GamepadButton.LeftTrigger));
         Assert.Equal("Page down", HintOf(frames, GamepadButton.RightTrigger));
     }
+
+    [Fact]
+    public void A_pull_that_pages_nowhere_is_refused_and_one_that_pages_is_used()
+    {
+        var frames = Frames();
+        var used = GamepadButtons.None;
+
+        frames.PressGamepad(GamepadButton.LeftTrigger).Frame().Frame(ui => used = ui.GamepadUsedLastFrame);
+        frames.ReleaseGamepad(GamepadButton.LeftTrigger).Frame();
+        Assert.True(used.IsEmpty);
+
+        frames.PressGamepad(GamepadButton.RightTrigger).Frame().Frame(ui => used = ui.GamepadUsedLastFrame);
+        Assert.Equal(GamepadButtons.Of(GamepadButton.RightTrigger), used);
+    }
 }

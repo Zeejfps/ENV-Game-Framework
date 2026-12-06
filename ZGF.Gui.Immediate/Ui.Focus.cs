@@ -369,7 +369,7 @@ public abstract partial class Ui
     }
 
     /// <summary>Moves focus for this frame's gamepad: an A that asked for it brings focus in, and each d-pad stroke
-    /// nothing took moves it that way, taking the stroke when it moves focus or a route blocks it. Whether focus moved
+    /// nothing took moves it that way, taking the stroke when it moves focus, and refusing it (<see cref="UiInput.RefuseGamepad"/>) when a route blocks it. Whether focus moved
     /// or a stroke was taken, either of which stands in for a move <see cref="MoveFocus(FocusDirection)"/> asked for.</summary>
     private bool TraverseByGamepad()
     {
@@ -386,8 +386,11 @@ public abstract partial class Ui
             switch (result)
             {
                 case FocusResult.Moved:
-                case FocusResult.Blocked:
                     _input.TakeGamepadAt(i);
+                    handled = true;
+                    break;
+                case FocusResult.Blocked:
+                    _input.RefuseGamepadAt(i);
                     handled = true;
                     break;
                 case FocusResult.Unhandled:

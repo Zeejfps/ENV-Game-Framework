@@ -51,15 +51,25 @@ public abstract partial class Ui
         if (from < max)
             Hint(GamepadButton.RightTrigger, downLabel);
 
-        var up = Input.TakeGamepad(GamepadButton.LeftTrigger);
-        var down = Input.TakeGamepad(GamepadButton.RightTrigger);
-        if (up == down || !TryGetRect(scrollId, out var view))
+        var up = Input.IsGamepadPressed(GamepadButton.LeftTrigger);
+        var down = Input.IsGamepadPressed(GamepadButton.RightTrigger);
+        if (!up && !down)
             return false;
-
-        var by = MathF.Max(view.Height / 2f, view.Height - TriggerPageOverlap);
-        var to = Math.Clamp(from + (down ? by : -by), 0f, max);
+        var to = from;
+        if (up != down && TryGetRect(scrollId, out var view))
+        {
+            var by = MathF.Max(view.Height / 2f, view.Height - TriggerPageOverlap);
+            to = Math.Clamp(from + (down ? by : -by), 0f, max);
+        }
+        // A pull that pages nowhere, at an end or both at once, is kept from what reads after but not used.
         if (to == from)
+        {
+            Input.RefuseGamepad(GamepadButton.LeftTrigger);
+            Input.RefuseGamepad(GamepadButton.RightTrigger);
             return false;
+        }
+        Input.TakeGamepad(GamepadButton.LeftTrigger);
+        Input.TakeGamepad(GamepadButton.RightTrigger);
 
         (page.Moving, page.From, page.To, page.At, page.StartTime) = (true, offset, to, offset, Time);
         RequestUpdate();
