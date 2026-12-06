@@ -465,7 +465,8 @@ public class CoreAudioTests
         var time = new ManualTime();
         using var rig = new CoreRig(fake, options: new AudioEngineOptions { Time = time });
         rig.Play(Constant(48_000, 0.5f));
-        rig.SettleUntil(() => fake.LatencyReads >= 2 && rig.Engine.Output is AudioOutputState.Running);
+        // The read after starting has got past its last part, so it can't be the one the failure below lands in.
+        rig.SettleUntil(() => fake.StreamReads >= 2 && rig.Engine.Output is AudioOutputState.Running);
         Assert.Equal(TimeSpan.FromMilliseconds(30), Assert.IsType<AudioOutputState.Running>(rig.Engine.Output).Latency);
         var reads = fake.LatencyReads;
         fake.Latency = 1920;

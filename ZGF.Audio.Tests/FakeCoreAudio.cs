@@ -34,6 +34,9 @@ internal sealed unsafe class FakeCoreAudio : ICoreAudioCalls
     /// <summary>How many reads of the stream's latency to fail from now.</summary>
     public int FailStreamReads;
 
+    /// <summary>Reads of the stream's latency made: the last part of a whole reading.</summary>
+    public int StreamReads;
+
     /// <summary>The next latency read waits for this, then it is cleared: a call into Core Audio stalling.</summary>
     public ManualResetEventSlim? HoldNextLatency;
 
@@ -132,6 +135,7 @@ internal sealed unsafe class FakeCoreAudio : ICoreAudioCalls
         frames = 0;
         if (objectId == StreamId)
         {
+            Interlocked.Increment(ref StreamReads);
             frames = (uint)StreamLatency;
             return Interlocked.Decrement(ref FailStreamReads) >= 0 ? -1 : Ok(ref FailStreamReads);
         }
