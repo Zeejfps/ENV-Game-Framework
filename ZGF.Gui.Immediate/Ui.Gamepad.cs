@@ -123,11 +123,15 @@ public abstract partial class Ui
     }
 
     /// <summary>Scrolls by the right stick, before anything is recorded: the scrolls chosen when the last frame
-    /// ended, as far as the stick leans, squared, over the time since.</summary>
+    /// ended, as far as the stick leans, squared, over the time since. While it leans toward a scroll, it asks for
+    /// the next frame as an animation: the host gives a frame no time while nothing animates, so the first frame
+    /// it leans in from rest moves nothing, and without asking, every frame after would be given none either.</summary>
     private void ScrollByGamepad()
     {
         var stick = _input.GamepadScroll;
         if (stick == default) return;
+        if ((stick.X != 0f && _stickScrollX != 0) || (stick.Y != 0f && _stickScrollY != 0))
+            RequestAnimationFrame();
         var lean = MathF.Sqrt(stick.X * stick.X + stick.Y * stick.Y);
         var step = GamepadScrollSpeed * lean * DeltaTime;
         NudgeScroll(_stickScrollX, stick.X * step, x: true);

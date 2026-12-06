@@ -530,6 +530,29 @@ public sealed class GamepadScrollTests
     }
 
     [Fact]
+    public void The_stick_leaning_in_a_frame_given_no_time_asks_to_animate_so_the_next_scrolls()
+    {
+        _frames.Frame(2);
+        // The host gives a frame no time while nothing animates, as the first one the stick leans in from rest.
+        var step = _frames.FrameTime;
+        _frames.FrameTime = 0f;
+        _frames.MoveGamepadStick(GamepadStick.Right, 0f, 1f).Frame();
+        _frames.FrameTime = step;
+
+        Assert.True(_frames.Animating.HasFlag(FramePending.Animation));
+        _frames.MoveGamepadStick(GamepadStick.Right, 0f, 0f);
+        Assert.Equal(0f, Offsets(_page).Y);
+    }
+
+    [Fact]
+    public void The_stick_at_rest_asks_for_no_frame()
+    {
+        _frames.Frame(2);
+
+        Assert.False(_frames.Animating.HasFlag(FramePending.Animation));
+    }
+
+    [Fact]
     public void Asked_to_scroll_only_around_focus_the_stick_leaves_the_outermost_scroll_while_focus_has_none()
     {
         _onlyAroundFocus = true;
