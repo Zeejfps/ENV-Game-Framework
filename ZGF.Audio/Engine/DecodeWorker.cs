@@ -113,6 +113,20 @@ internal sealed class DecodeWorker
         voice.EndTicks = voice.Setup.Loop && source.Frames > 0 ? long.MaxValue : source.Frames * voice.Resampler.Den;
     }
 
+    /// <summary>Tables built and held now.</summary>
+    internal int TablesHeld => _tables.Count;
+
+    /// <summary>Lets go of every voice, as the engine is disposed and this thread has stopped.</summary>
+    public void ReleaseAll()
+    {
+        foreach (var voice in _voices)
+        {
+            Release(voice);
+        }
+
+        _tables.Clear();
+    }
+
     private void Release(WorkVoice voice)
     {
         voice.Play = 0;

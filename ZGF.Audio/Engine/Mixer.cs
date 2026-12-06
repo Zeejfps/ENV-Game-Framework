@@ -37,7 +37,8 @@ internal sealed class Mixer
     /// <summary>Moves on whenever <see cref="Rate"/> does; blocks of another generation are never played.</summary>
     public int Generation { get; private set; } = 1;
 
-    /// <summary>How many voices want to be heard or are still being heard; any thread may read it.</summary>
+    /// <summary>How many voices need an output: playing, fading, or with a tail still to be heard (a settled pause
+    /// doesn't); any thread may read it.</summary>
     public int Active => Volatile.Read(ref _active);
 
     /// <summary>The worker's mailbox bits: which slots' asks are new.</summary>
@@ -141,7 +142,7 @@ internal sealed class Mixer
                 Publish(slot, voice, channel);
             }
 
-            if (!voice.Done)
+            if (!voice.Done && voice.NeedsOutput)
             {
                 active++;
             }
@@ -260,19 +261,43 @@ internal sealed class Mixer
             voice.Envelope.Set(0f);
         }
 
+        if (EndIfNothingToPlay(slot, voice))
+        {
+            Finish(slot, voice, Terminal.Ended, null);
+        }
+    }
+
+    /// <summary>An epoch nothing of which was rendered, whose first block is its end (an empty sound, a seek to the end)
+    /// drains, playing or not; one whose first block failed fails. Whether it began draining.</summary>
+    private bool EndIfNothingToPlay(int slot, MixVoice voice)
+    {
         if (voice.FirstOut >= 0 || voice.Draining)
         {
-            return;
+            return false;
         }
 
         var block = Current(voice, voice.Setup!.Ring);
         if (block?.Kind == BlockKind.End)
         {
-            Finish(slot, voice, Terminal.Ended, null);
+            voice.Draining = true;
+            return true;
         }
-        else if (block?.Kind == BlockKind.Failed)
+
+        if (block?.Kind == BlockKind.Failed)
         {
             Finish(slot, voice, Terminal.Failed, block.Why);
+        }
+
+        return false;
+    }
+
+    /// <summary>Lets go of every voice's setup, as the engine is disposed and no thread renders.</summary>
+    public void ReleaseAll()
+    {
+        foreach (var voice in _voices)
+        {
+            voice.Setup = null;
+            voice.Done = true;
         }
     }
 
@@ -303,6 +328,7 @@ internal sealed class Mixer
 
                 if (!voice.WantPlay)
                 {
+                    EndIfNothingToPlay(slot, voice);
                     return;
                 }
             }
@@ -598,6 +624,9 @@ internal sealed class MixVoice(int history)
 
     /// <summary>Whether it is silent and will stay so until asked otherwise.</summary>
     public bool Silent => !Envelope.Moving && Envelope.Target == 0f;
+
+    /// <summary>Whether it needs an output: to be heard, to fade, or for a tail mixed to be heard out.</summary>
+    public bool NeedsOutput => WantPlay || Stopping || Draining || Envelope.Moving;
 
     /// <summary>Whether anything of it may be heard now or as it ramps.</summary>
     public bool Audible => FirstOut >= 0 && !Silent && !Draining;

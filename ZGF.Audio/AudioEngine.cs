@@ -17,7 +17,12 @@ public sealed class AudioEngine : IDisposable
 {
     private const double RingSeconds = 0.5;
     private const double TightRingSeconds = 0.25;
-    private const int MostTables = 8;
+    /// <summary>The most source rates voices may play at once: each can need a table at whatever rate the output
+    /// comes to, so this keeps the tables to eight through any change of output.</summary>
+    private const int MostRates = 8;
+
+    /// <summary>The slot of a voice played on a failed engine: it holds none.</summary>
+    private const int NoSlot = -1;
     private const string StuckOutput = "The audio output stopped answering.";
 
     private readonly AudioEngineOptions _options;
@@ -88,6 +93,11 @@ public sealed class AudioEngine : IDisposable
 
     internal Mixer Mixer => _mixer;
 
+    /// <summary>Tables counted against the budget now.</summary>
+    internal int TablesCounted => _tables.Count;
+
+    internal DecodeWorker Worker => _worker;
+
     internal OutputControl Control => _control;
 
     /// <summary>Starts an engine. Never throws for want of a device: without one, <see cref="Output"/> says so and
@@ -118,11 +128,16 @@ public sealed class AudioEngine : IDisposable
     }
 
     /// <summary>Starts <paramref name="source"/> on a free voice, from the next <see cref="Update"/>. On an engine that
-    /// failed, the voice is <see cref="VoiceState.Failed"/> at once.</summary>
+    /// failed, the voice is <see cref="VoiceState.Failed"/> at once, and holds no voice.</summary>
     public PlayResult Play(AudioSource source, PlayOptions? options = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         options ??= PlayOptions.Default;
+        if (_failed != null)
+        {
+            return new PlayResult.Started(new Voice(_id, NoSlot, 0));
+        }
+
         var slotIndex = FreeSlot();
         if (slotIndex < 0)
         {
@@ -130,15 +145,6 @@ public sealed class AudioEngine : IDisposable
         }
 
         var slot = _slots[slotIndex];
-        if (_failed != null)
-        {
-            slot.Play++;
-            slot.Freed = false;
-            slot.Terminal = true;
-            slot.State = new VoiceState.Failed(_failed);
-            return new PlayResult.Started(new Voice(_id, slotIndex, slot.Play));
-        }
-
         var rate = _accountedRate;
         var pair = (source.Rate.Hertz, rate);
         var sharedTable = pair.Item1 == pair.Item2 || _tables.ContainsKey(pair);
@@ -151,7 +157,7 @@ public sealed class AudioEngine : IDisposable
             own = OwnBytes(source, rate, TightRingSeconds, out blocks);
         }
 
-        if (own + table > left || (!sharedTable && _tables.Count >= MostTables))
+        if (own + table > left || !RateFits(source.Rate.Hertz))
         {
             return new PlayResult.OverBudget(own + table, Math.Max(0, left));
         }
@@ -219,6 +225,11 @@ public sealed class AudioEngine : IDisposable
     /// <summary>What <paramref name="voice"/> is doing, as of the last <see cref="Update"/>.</summary>
     public VoiceState State(Voice voice)
     {
+        if (voice.Engine == _id && voice.Slot == NoSlot && _failed != null)
+        {
+            return new VoiceState.Failed(_failed);
+        }
+
         return Owned(voice)?.State ?? new VoiceState.Gone();
     }
 
@@ -230,9 +241,12 @@ public sealed class AudioEngine : IDisposable
         if (_outputReports.TryTake())
         {
             Output = OutputState(_outputReports.Front);
-            if (Output is AudioOutputState.Running running && running.Rate.Hertz != _accountedRate)
+            // The mixer's rate rides on every report, so a change is counted even if the output that brought it is
+            // gone by now.
+            var mixRate = _outputReports.Front.MixRate;
+            if (mixRate != _accountedRate)
             {
-                Recount(running.Rate.Hertz);
+                Recount(mixRate);
             }
         }
 
@@ -315,11 +329,32 @@ public sealed class AudioEngine : IDisposable
         _stopping = true;
         _workerWake.Set();
         _controlWake.Set();
-        _controlThread?.Join(TimeSpan.FromSeconds(3));
-        _workerThread?.Join(TimeSpan.FromSeconds(3));
+        var controlJoined = _controlThread?.Join(TimeSpan.FromSeconds(3)) ?? true;
+        var workerJoined = _workerThread?.Join(TimeSpan.FromSeconds(3)) ?? true;
         if (_controlThread == null)
         {
             _control.Shutdown();
+        }
+
+        // Only what no thread can still reach is let go: a worker that didn't stop keeps its decoders and rings, and a
+        // mixer a render never left keeps everything it reaches.
+        if (workerJoined)
+        {
+            _worker.ReleaseAll();
+        }
+
+        if (workerJoined && controlJoined && !_control.Failed)
+        {
+            _mixer.ReleaseAll();
+            for (var i = 0; i < _slots.Length; i++)
+            {
+                _slots[i].Source = null;
+                _slots[i].Setup = null;
+                _channels[i].Setup = null;
+            }
+
+            _workerWake.Dispose();
+            _controlWake.Dispose();
         }
     }
 
@@ -388,6 +423,39 @@ public sealed class AudioEngine : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         var slot = Owned(voice);
         return slot == null || slot.Terminal ? null : slot;
+    }
+
+    /// <summary>Whether a voice of a source at <paramref name="hertz"/> keeps the rates playing to
+    /// <see cref="MostRates"/>.</summary>
+    private bool RateFits(int hertz)
+    {
+        Span<int> rates = stackalloc int[MostRates];
+        var count = 0;
+        foreach (var slot in _slots)
+        {
+            if (slot.Play == 0 || slot.Freed || slot.Source == null)
+            {
+                continue;
+            }
+
+            var rate = slot.Source.Rate.Hertz;
+            if (rate == hertz)
+            {
+                return true;
+            }
+
+            if (!rates[..count].Contains(rate))
+            {
+                if (count == MostRates)
+                {
+                    return false;
+                }
+
+                rates[count++] = rate;
+            }
+        }
+
+        return count < MostRates;
     }
 
     /// <summary>The free slot freed longest ago, or −1.</summary>

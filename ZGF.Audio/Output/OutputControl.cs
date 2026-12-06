@@ -18,6 +18,10 @@ internal struct OutputReport
     public OutputKind Kind;
     public string? Device;
     public int Rate;
+
+    /// <summary>The mixer's rate now, whatever the output's state: what the worker resamples to.</summary>
+    public int MixRate;
+
     public TimeSpan Latency;
     public string? Why;
 }
@@ -101,6 +105,9 @@ internal sealed class OutputControl
         }
     }
 
+    /// <summary>Whether a render never left a gate: the mixer is then kept as it is, given to no one.</summary>
+    public bool Failed => _failed;
+
     /// <summary>Lets the device go for good, as the engine is disposed.</summary>
     public void Shutdown()
     {
@@ -171,6 +178,7 @@ internal sealed class OutputControl
         report.Kind = kind;
         report.Device = device;
         report.Rate = rate;
+        report.MixRate = _mixer.Rate;
         report.Latency = latency;
         report.Why = why;
         _reports.Publish();

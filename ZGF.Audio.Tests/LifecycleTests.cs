@@ -239,18 +239,145 @@ public class LifecycleTests
     }
 
     [Fact]
-    public void At_most_eight_tables_are_held()
+    public void At_most_eight_source_rates_play_so_no_output_rate_needs_more_than_eight_tables()
     {
-        using var rig = new Rig(new ScriptedOutputs().Then(48_000));
+        using var rig = new Rig(new ScriptedOutputs().Then(48_000).Then(96_000));
         int[] rates = [8_000, 11_025, 16_000, 22_050, 24_000, 32_000, 44_100, 88_200];
         foreach (var rate in rates)
         {
-            rig.Play(Ramp(100, rate));
+            rig.Play(Ramp(96_000, rate), new PlayOptions { Loop = true });
         }
 
-        rig.Play(Ramp(100, 48_000));
-        rig.Play(Ramp(100, 44_100));
-        Assert.IsType<PlayResult.OverBudget>(rig.Engine.Play(Ramp(100, 96_000)));
+        rig.Play(Ramp(96_000, 44_100), new PlayOptions { Loop = true });
+        Assert.IsType<PlayResult.OverBudget>(rig.Engine.Play(Ramp(100, 48_000)));
+        rig.Settle();
+        rig.Pull(1024);
+        Assert.Equal(8, rig.Engine.TablesCounted);
+        rig.Output.Lost = true;
+        rig.Settle();
+        rig.Pull(1024);
+        Assert.Equal(96_000, Assert.IsType<AudioOutputState.Running>(rig.Engine.Output).Rate.Hertz);
+        Assert.Equal(8, rig.Engine.TablesCounted);
+        Assert.InRange(rig.Engine.Worker.TablesHeld, 1, 8);
+    }
+
+    [Fact]
+    public void A_rate_change_is_counted_even_when_its_output_is_gone_by_the_next_update()
+    {
+        using var rig = new Rig(new ScriptedOutputs().Then(48_000).Then(8_000).ThenNoDevice());
+        rig.Play(Ramp(96_000, 44_100));
+        rig.Settle();
+        var at48 = rig.Engine.BytesHeld;
+        rig.Pull(1024);
+        rig.Output.Lost = true;
+        rig.Engine.Step();
+        Assert.Equal(8_000, rig.Output.Rate);
+        rig.Output.Lost = true;
+        rig.Engine.Step();
+        rig.Engine.Update();
+        Assert.IsType<AudioOutputState.NoDevice>(rig.Engine.Output);
+        var expected = at48 - ResampleTable.BytesFor(44_100, 48_000) - Resampler.BytesFor(44_100, 48_000)
+                       + ResampleTable.BytesFor(44_100, 8_000) + Resampler.BytesFor(44_100, 8_000);
+        Assert.Equal(expected, rig.Engine.BytesHeld);
+    }
+
+    [Fact]
+    public void A_paused_voice_lets_the_device_go_and_plays_on_when_resumed()
+    {
+        var time = new ManualTime();
+        using var rig = new Rig(new ScriptedOutputs().Then(48_000).Then(48_000),
+            new AudioEngineOptions { Time = time, IdleRelease = TimeSpan.FromSeconds(30) });
+        var voice = rig.Play(Ramp(96_000));
+        rig.Settle();
+        rig.Pull(4800);
+        rig.Engine.Pause(voice);
+        rig.Pull(1024);
+        var at = Assert.IsType<VoiceState.Paused>(rig.Engine.State(voice)).At;
+        var first = rig.Output;
+        time.Now += TimeSpan.FromSeconds(31);
+        rig.Settle();
+        Assert.True(first.Closed);
+        Assert.IsType<AudioOutputState.Idle>(rig.Engine.Output);
+        Assert.Equal(at, Assert.IsType<VoiceState.Paused>(rig.Engine.State(voice)).At);
+        rig.Engine.Resume(voice);
+        rig.Settle();
+        Assert.NotSame(first, rig.Output);
+        var heard = rig.Pull(1024);
+        rig.Pull(256);
+        // It goes on from where it paused, after a gap while its new place decodes (the ring held blocks from before
+        // the pause, dropped as the new output first renders): 300 frames into it, past the fade in, it is at the
+        // paused place + 300. The fade in's first frame is silent.
+        var start = Array.FindIndex(heard, s => s != 0f) / 2 - 1;
+        var frame = SampleRate.Of(48_000).FrameAt(at) + 300;
+        Assert.Equal((frame % 30_000) / 32768f, heard[(start + 300) * 2], 4);
+        Assert.IsType<VoiceState.Playing>(rig.Engine.State(voice));
+    }
+
+    [Fact]
+    public void A_paused_empty_sound_ends_on_a_running_output()
+    {
+        using var rig = new Rig(new ScriptedOutputs().Then(48_000));
+        rig.Play(Ramp(48_000), new PlayOptions { Loop = true });
+        rig.Settle();
+        rig.Pull(512);
+        var empty = rig.Play(Wav.Open(Wav.Float32(48_000, 2, [])));
+        rig.Engine.Pause(empty);
+        rig.Pull(256);
+        rig.Pull(256);
+        Assert.IsType<VoiceState.Ended>(rig.Engine.State(empty));
+    }
+
+    [Fact]
+    public void A_failed_engine_answers_every_play_with_a_failed_voice_and_holds_no_slot_for_it()
+    {
+        using var rig = new Rig(new ScriptedOutputs().Then(48_000), new AudioEngineOptions { Voices = 1 });
+        rig.Play(Ramp(48_000));
+        rig.Settle();
+        var inside = new ManualResetEventSlim();
+        var release = new ManualResetEventSlim();
+        rig.Engine.Mixer.DuringRender = () =>
+        {
+            inside.Set();
+            release.Wait();
+        };
+        var output = rig.Output;
+        var render = new Thread(() => output.Pull(256));
+        render.Start();
+        inside.Wait();
+        output.Lost = true;
+        rig.Engine.Control.Step();
+        rig.Engine.Update();
+        for (var i = 0; i < 20; i++)
+        {
+            var voice = Assert.IsType<PlayResult.Started>(rig.Engine.Play(Ramp(100))).Voice;
+            rig.Engine.Update();
+            Assert.IsType<VoiceState.Failed>(rig.Engine.State(voice));
+        }
+
+        release.Set();
+        render.Join();
+    }
+
+    [Fact]
+    public void A_disposed_engine_lets_go_of_what_it_was_playing()
+    {
+        var rig = new Rig(new ScriptedOutputs().Then(48_000));
+        var (weak, _) = PlayShort(rig);
+        rig.Settle();
+        rig.Pull(256);
+        rig.Dispose();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.False(weak.IsAlive);
+        GC.KeepAlive(rig);
+    }
+
+    private sealed class ManualTime : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 
     [Fact]
