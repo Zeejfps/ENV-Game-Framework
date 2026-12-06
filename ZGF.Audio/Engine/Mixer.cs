@@ -106,6 +106,12 @@ internal sealed class Mixer
         for (var slot = 0; slot < _voices.Length; slot++)
         {
             var voice = _voices[slot];
+            if (voice.Phase is Phase.Idle or Phase.Done)
+            {
+                voice.Resize(history);
+                continue;
+            }
+
             // Where it was heard is read from the old timeline, before it makes way for one sized for the new rate.
             var heard = HeardFrame(voice);
             var tailHeard = TailHeard(voice);
@@ -113,9 +119,6 @@ internal sealed class Mixer
             voice.LastOut = -1;
             switch (voice.Phase)
             {
-                case Phase.Idle:
-                case Phase.Done:
-                    break;
                 case Phase.Waiting:
                     if (newRate)
                     {
@@ -354,24 +357,52 @@ internal sealed class Mixer
         }
     }
 
-    /// <summary>With no output there is nothing to ramp over or to hear: a fade completes now, a voice waiting or held
-    /// whose next block is its end finishes, and a stop ends (an end waits to be heard, to play again from where it
-    /// was heard if it wasn't).</summary>
+    /// <summary>With no output there is nothing to ramp over or to hear: a fade completes now; a voice whose next block
+    /// is its end finishes, if it is waiting or held, or sounding with all it mixed heard (one with some unheard plays
+    /// it again from where it was heard when an output comes); and a stop ends.</summary>
     private void Settle(int slot, MixVoice voice)
     {
-        if (voice.Phase == Phase.Fading)
+        // Every phase has its arm, as in Mix: a fade completes first, then the phase it led to is settled in turn.
+        while (true)
         {
-            CompleteFade(slot, voice);
-        }
+            switch (voice.Phase)
+            {
+                case Phase.Fading:
+                    CompleteFade(slot, voice);
+                    continue;
+                case Phase.Waiting:
+                case Phase.Holding:
+                    FinishIfAtEnd(slot, voice);
+                    if (voice.Phase == Phase.Finished)
+                    {
+                        continue;
+                    }
 
-        if (voice.Phase is Phase.Waiting or Phase.Holding)
-        {
-            FinishIfAtEnd(slot, voice);
-        }
+                    return;
+                case Phase.Sounding:
+                    if (TailHeard(voice))
+                    {
+                        FinishIfAtEnd(slot, voice);
+                        if (voice.Phase == Phase.Finished)
+                        {
+                            continue;
+                        }
+                    }
 
-        if (voice.Phase == Phase.Finished && voice.Stopped)
-        {
-            Finish(slot, voice, Terminal.Ended, null);
+                    return;
+                case Phase.Finished:
+                    if (voice.Stopped)
+                    {
+                        Finish(slot, voice, Terminal.Ended, null);
+                    }
+
+                    return;
+                case Phase.Idle:
+                case Phase.Done:
+                    return;
+                default:
+                    throw new InvalidOperationException($"Unknown phase {voice.Phase}.");
+            }
         }
     }
 
@@ -552,6 +583,8 @@ internal sealed class Mixer
     private void Finish(int slot, MixVoice voice, int terminal, string? why)
     {
         voice.Phase = Phase.Done;
+        voice.FirstOut = -1;
+        voice.History.Clear();
         var channel = _channels[slot];
         channel.Why = why;
         Interlocked.Exchange(ref channel.TerminalWord, VoiceChannel.TerminalOf(voice.Play, terminal));
@@ -604,7 +637,10 @@ internal sealed class Mixer
         var (state, frame) = voice.Phase switch
         {
             Phase.Waiting => Unheard(voice),
-            Phase.Sounding or Phase.Finished => heard >= 0 ? (Heard.Playing, heard) : Unheard(voice),
+            Phase.Sounding => heard >= 0 ? (Heard.Playing, heard) : Unheard(voice),
+            // Finished while paused (the pause's fade ran into the end) still says paused until it ends.
+            Phase.Finished when !voice.WantPlay && !voice.Stopped => (Heard.Paused, heard >= 0 ? heard : voice.Target),
+            Phase.Finished => heard >= 0 ? (Heard.Playing, heard) : Unheard(voice),
             Phase.Fading => voice.Then switch
             {
                 FadeThen.Seek => (Heard.Seeking, voice.ThenTarget),

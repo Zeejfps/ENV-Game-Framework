@@ -333,6 +333,62 @@ public class LifecycleTests
         Assert.IsType<VoiceState.Ended>(rig.Engine.State(voice));
     }
 
+    [Theory]
+    [InlineData(48_000)]
+    [InlineData(44_100)]
+    public void A_hand_over_after_a_sound_ended_plays_on_the_others(int nextRate)
+    {
+        using var rig = new Rig(new ScriptedOutputs().Then(48_000).Then(nextRate));
+        var shortOne = rig.Play(Ramp(1000));
+        var longOne = rig.Play(Ramp(96_000));
+        rig.Settle();
+        rig.Pull(2048);
+        rig.Pull(256);
+        Assert.IsType<VoiceState.Ended>(rig.Engine.State(shortOne));
+        rig.Output.Lost = true;
+        rig.Settle();
+        rig.Pull(1024);
+        Assert.IsType<VoiceState.Playing>(rig.Engine.State(longOne));
+    }
+
+    [Fact]
+    public void A_sound_whose_end_comes_after_the_device_is_lost_ends_once_all_it_mixed_was_heard()
+    {
+        using var rig = new Rig(new ScriptedOutputs().Then(48_000).ThenNoDevice());
+        // Exactly a full ring: the end can't be written until the mixer reads a block.
+        var voice = rig.Play(Ramp(24 * 1024));
+        rig.Settle();
+        var output = rig.Output;
+        output.Pull(24 * 1024);
+        output.Pull(256);
+        output.Lost = true;
+        rig.Settle();
+        rig.Settle();
+        Assert.IsType<AudioOutputState.NoDevice>(rig.Engine.Output);
+        Assert.IsType<VoiceState.Ended>(rig.Engine.State(voice));
+    }
+
+    [Fact]
+    public void A_pause_running_into_the_end_says_paused_until_it_ends()
+    {
+        // Codex's case: 10,000 frames, 2,048 frames of latency, paused 100 frames before the end.
+        using var rig = new Rig(new ScriptedOutputs().Then(48_000, latency: 2048));
+        var voice = rig.Play(Ramp(10_000));
+        rig.Settle();
+        rig.Pull(9_900, chunk: 9_900);
+        rig.Engine.Pause(voice);
+        rig.Pull(64, chunk: 64);
+        Assert.IsType<VoiceState.Paused>(rig.Engine.State(voice));
+        rig.Pull(64, chunk: 64);
+        Assert.IsType<VoiceState.Paused>(rig.Engine.State(voice));
+        rig.Engine.Pause(voice);
+        rig.Pull(64, chunk: 64);
+        Assert.IsType<VoiceState.Paused>(rig.Engine.State(voice));
+        rig.Pull(2048);
+        rig.Pull(256);
+        Assert.IsType<VoiceState.Ended>(rig.Engine.State(voice));
+    }
+
     [Fact]
     public void A_pause_just_as_a_sound_runs_out_ends_it()
     {
