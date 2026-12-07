@@ -442,6 +442,8 @@ public static partial class UiWidgets
         {
             ButtonVariant.Primary => (pressed ? theme.AccentPressed : hovered ? theme.AccentHovered : theme.Accent, 0u, theme.OnAccent),
             ButtonVariant.Ghost => (theme.ControlFill(pressed, hovered), 0u, theme.Text),
+            ButtonVariant.Danger => (pressed ? UiColor.Mix(theme.Danger, theme.Background, 0.15f) : hovered ? UiColor.Mix(theme.Danger, theme.Text, 0.1f) : theme.Danger,
+                0u, theme.OnDanger),
             _ => (theme.ControlFill(pressed, hovered, theme.Control), theme.Border, theme.Text),
         };
     }

@@ -2,12 +2,14 @@ namespace ZGF.Gui.Immediate;
 
 /// <summary>How a button is emphasized: <see cref="Neutral"/> on the control fill with an outline,
 /// <see cref="Primary"/> filled with the accent for the action a dialog or screen exists for,
-/// <see cref="Ghost"/> with no fill until the pointer is over it.</summary>
+/// <see cref="Ghost"/> with no fill until the pointer is over it, <see cref="Danger"/> filled with the danger color for an
+/// action that takes something away.</summary>
 public enum ButtonVariant
 {
     Neutral,
     Primary,
     Ghost,
+    Danger,
 }
 
 /// <summary>Whether a button takes input: <see cref="Busy"/> while the work it started is under way,

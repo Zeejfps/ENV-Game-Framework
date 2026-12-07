@@ -292,6 +292,15 @@ public sealed class ButtonStyleTests
     }
 
     [Fact]
+    public void A_danger_button_is_filled_with_the_danger_color()
+    {
+        var frames = new UiFrames(new DefaultUiState(), body: ui => ui.Button("Delete", variant: ButtonVariant.Danger)).Frame();
+
+        Assert.Equal(UiTheme.Dark.Danger, frames.FirstRect.Style.BackgroundColor);
+        Assert.Equal(UiTheme.Dark.OnDanger, frames.TextColor("Delete"));
+    }
+
+    [Fact]
     public void A_ghost_button_has_no_fill_until_hovered()
     {
         var frames = new UiFrames(new DefaultUiState(), body: ui => ui.Button("Back", variant: ButtonVariant.Ghost)).Frame();
