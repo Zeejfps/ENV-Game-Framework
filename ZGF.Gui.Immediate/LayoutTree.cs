@@ -527,15 +527,18 @@ internal sealed class LayoutTree
 
         if (e.Clip)
         {
-            var inner = clip.Intersect(rect);
+            // What is inside a box is cut to the inside of its border, as CSS's overflow cuts to the padding box, so a child
+            // filling the box never draws over the border, which is drawn with the background, under the children.
+            var cut = InsideBorder(rect, e.BorderWidth);
+            var inner = clip.Intersect(cut);
             _clips.Add(inner);
             // Under a transform the canvas moves the clip with the element and meets it with the clips
             // around it itself, which were not moved; the rect met with them here is in neither space.
             // A rounded box is cut to its own rounded rect, which the canvas meets with the clips around it.
             if (e.Radius > 0f)
-                _canvas.PushClip(_origin.ToCanvas(rect), e.Radius);
+                _canvas.PushClip(_origin.ToCanvas(cut), MathF.Max(0f, e.Radius - e.BorderWidth));
             else
-                _canvas.PushClip(_origin.ToCanvas(_applied.Count > 0 ? rect : inner));
+                _canvas.PushClip(_origin.ToCanvas(_applied.Count > 0 ? cut : inner));
         }
 
         if (drawn)
@@ -579,6 +582,16 @@ internal sealed class LayoutTree
     {
         _canvas.PopOpacity();
         _opacity = outer;
+    }
+
+    /// <summary>The inside of a border <paramref name="width"/> wide drawn along <paramref name="rect"/>'s edge: the rect
+    /// itself when it has none.</summary>
+    private static UiRect InsideBorder(UiRect rect, float width)
+    {
+        if (width <= 0f)
+            return rect;
+        var inset = MathF.Min(width, MathF.Min(rect.Width, rect.Height) / 2f);
+        return new UiRect(rect.X + inset, rect.Y + inset, rect.Width - inset * 2f, rect.Height - inset * 2f);
     }
 
     private void Paint(ref Element e, UiRect rect, int z)

@@ -196,6 +196,10 @@ public readonly record struct Box
 
     /// <summary>A shadow drawn under the box, outside it. A popup's window grows to hold it.</summary>
     public UiShadow? Shadow { get; init; }
+
+    /// <summary>Cuts what is drawn inside the box, its children and what it paints, to the inside of its border, its
+    /// corners rounded by <see cref="Radius"/> less the border's width, as CSS's <c>overflow: hidden</c> cuts to the
+    /// padding box; so a child filling the box leaves the border showing.</summary>
     public bool Clip { get; init; }
 
     /// <summary>Draws the box, its children and what floats in it moved and scaled from where layout

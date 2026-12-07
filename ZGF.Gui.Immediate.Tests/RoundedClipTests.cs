@@ -6,7 +6,8 @@ namespace ZGF.Gui.Immediate.Tests;
 
 /// <summary>
 /// A box that clips and has rounded corners cuts what is drawn inside it to those corners: its children, what
-/// floats inside it keeping its clip, and a scroll's bar. A box with square corners cuts to its rect as before.
+/// floats inside it keeping its clip, and a scroll's bar. A box with square corners cuts to its rect as before. A box
+/// with a border cuts to the inside of it, so a child filling the box leaves the border showing.
 /// </summary>
 [Collection(GpuCollection.Name)]
 public sealed class RoundedClipTests(GpuDeviceFixture fixture)
@@ -46,6 +47,43 @@ public sealed class RoundedClipTests(GpuDeviceFixture fixture)
         var edge = image[15, 0];
         Assert.InRange((int)edge.R, 110, 140);
         Assert.Equal(new Rgba8(edge.R, 0, 0, 255), edge);
+    }
+
+    private const uint White = 0xFFFFFFFFu;
+    private static readonly Rgba8 OpaqueWhite = new(255, 255, 255, 255);
+    private const float Border = 4f;
+
+    [GpuFact]
+    public void A_child_filling_a_bordered_box_leaves_its_border_showing()
+    {
+        var image = Draw(ui =>
+        {
+            using (ui.Box(new Box { Width = Size, Height = Size, BorderColor = White, BorderWidth = Border, Clip = true }))
+                ui.Leaf(new Box { Width = Size, Height = Size, Background = Red });
+        });
+
+        Assert.Equal(OpaqueWhite, image[1, Size / 2]);
+        Assert.Equal(OpaqueWhite, image[Size / 2, 1]);
+        Assert.Equal(OpaqueWhite, image[Size - 2, Size / 2]);
+        Assert.Equal(OpaqueWhite, image[Size / 2, Size - 2]);
+        Assert.Equal(OpaqueRed, image[(int)Border + 1, Size / 2]);
+        Assert.Equal(OpaqueRed, image[Size / 2, Size / 2]);
+    }
+
+    [GpuFact]
+    public void A_child_filling_a_rounded_bordered_box_leaves_its_border_showing_round_its_corners()
+    {
+        var image = Draw(ui =>
+        {
+            using (ui.Box(new Box { Width = Size, Height = Size, Radius = Radius, BorderColor = White, BorderWidth = Border, Clip = true }))
+                ui.Leaf(new Box { Width = Size, Height = Size, Background = Red });
+        });
+
+        Assert.Equal(OpaqueWhite, image[Size / 2, 1]);
+        Assert.Equal(OpaqueWhite, image[1, Size / 2]);
+        Assert.Equal(OpaqueRed, image[Size / 2, Size / 2]);
+        // Outside the rounded corner nothing is drawn.
+        Assert.Equal(Black, image[1, 1]);
     }
 
     [GpuFact]
