@@ -1,5 +1,4 @@
 using ZGF.Audio.Decoding;
-using ZGF.Audio.Decoding.Ogg;
 
 namespace ZGF.Audio;
 
@@ -80,9 +79,6 @@ public sealed class AudioOpener
 
     /// <summary>Any Ogg file: its streams are found from its pages, not from its first page alone, so a Vorbis stream
     /// after another codec's is still found.</summary>
-    private static AudioOpen OpenOgg(byte[] bytes, AudioOpenLimits limits, CancellationToken ct)
-    {
-        OggStream.FindVorbis(bytes, new SourceBudget(limits.MostSourceBytes), ct);
-        return new AudioOpen.Unsupported("Ogg Vorbis");
-    }
+    private static AudioOpen OpenOgg(byte[] bytes, AudioOpenLimits limits, CancellationToken ct) =>
+        new AudioOpen.Opened(VorbisSource.Open(bytes, limits, ct));
 }

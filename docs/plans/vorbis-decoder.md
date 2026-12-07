@@ -88,7 +88,7 @@ Spec §4.3 order: mode, window shape (long blocks read prev/next flags), per cha
 - `AudioSource` takes `gapless` as a constructor argument; `WavSource` passes `!truncated` (unchanged behaviour), `VorbisSource` passes `!truncated && hasEosGranule`. Removes the format check from the property.
 - `StereoFold.ForVorbis(channels)`, built from an explicit per-channel speaker list (small refactor of `StereoFold` so `ForWav`'s mask path builds the same list). Vorbis I §4.3.9 orders: 1 M; 2 L R; 3 L C R; 4 FL FR RL RR; 5 FL C FR RL RR; 6 FL C FR RL RR LFE; 7 FL C FR SL SR RC LFE; 8 FL C FR SL SR RL RR LFE. Over 8 channels is already `TooLarge(Channels)` by `ChannelCeiling`.
 - Cancellation checked every 256 pages in discovery and every 4096 packets in the timeline pass, plus the setup checks above.
-- `ZGF.Audio.Sample` plays `.ogg`.
+- `ZGF.Audio.Sample` plays `.ogg`: its file picker takes `.wav` and `.ogg`, and `--smoke [--none] [file]` opens and plays a file to its end without a window (a tone without one), so the shipped binary can be checked on a real Vorbis file.
 
 ## Files (under `ZGF.Audio/Decoding/`)
 `Ogg/OggPage.cs`, `Ogg/OggStreams.cs` (discovery, validation, segment walking), `Vorbis/BitReader.cs`, `Vorbis/VorbisSetup.cs`, `Vorbis/Codebook.cs`, `Vorbis/Floor1.cs`, `Vorbis/Residue.cs`, `Vorbis/Imdct.cs`, `Vorbis/VorbisTimeline.cs`, `VorbisSource.cs`, `VorbisDecoder.cs`. No shared "Ogg codec" interface until Opus is a second case (Rule 2).

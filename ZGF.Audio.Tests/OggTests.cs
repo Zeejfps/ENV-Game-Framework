@@ -534,9 +534,9 @@ public class OggTests
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => opener.OpenAsync(slow, source.Token));
         }
 
-        var next = opener.OpenAsync(OggBuild.File(FourPages()));
+        var next = opener.OpenAsync(File.ReadAllBytes(OggBuild.FixturePath("sine-stereo-44k.ogg")));
         Assert.Same(next, await Task.WhenAny(next, Task.Delay(TimeSpan.FromSeconds(10))));
-        Assert.IsType<AudioOpen.Unsupported>(await next);
+        Assert.IsType<AudioOpen.Opened>(await next);
     }
 
     [Fact]
@@ -548,12 +548,16 @@ public class OggTests
     }
 
     [Fact]
-    public void The_opener_finds_vorbis_after_another_codec_and_says_why_ogg_files_dont_play()
+    public void The_opener_plays_vorbis_after_another_codec_and_says_why_other_ogg_files_dont_play()
     {
         var opus = OggBuild.Stream(1, [OggBuild.OpusHead(), OggBuild.Packet(40, 1)], breakAfter: new HashSet<int> { 0 });
-        var vorbis = OggBuild.Vorbis(2, OggBuild.Packet(9, 0));
-        var open = AudioOpener.Open(OggBuild.File([opus[0], vorbis[0], opus[1], vorbis[1]]), AudioOpenLimits.Default, CancellationToken.None);
-        Assert.Equal("Ogg Vorbis", Assert.IsType<AudioOpen.Unsupported>(open).Format);
+        var setup = VorbisBuild.Minimal();
+        var vorbis = OggBuild.Stream(2, [VorbisBuild.Id(), VorbisBuild.Comment(), setup.Packet(), [0], [0], [0]],
+            breakAfter: new HashSet<int> { 0, 2 }, granuleOf: i => i <= 3 ? 0 : (i - 3) * 128);
+        var open = AudioOpener.Open(OggBuild.File([opus[0], vorbis[0], opus[1], .. vorbis[1..]]), AudioOpenLimits.Default, CancellationToken.None);
+        var source = Assert.IsType<AudioOpen.Opened>(open).Source;
+        Assert.Equal(AudioFormat.Vorbis, source.Format);
+        Assert.Equal(256, source.Frames);
 
         var opusOnly = AudioOpener.Open(OggBuild.File(OggBuild.Stream(1, [OggBuild.OpusHead()])), AudioOpenLimits.Default, CancellationToken.None);
         Assert.Equal("Opus", Assert.IsType<AudioOpen.Unsupported>(opusOnly).Format);

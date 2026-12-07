@@ -96,7 +96,7 @@ internal static class WavSource
         }
 
         var data = new ReadOnlyMemory<byte>(bytes, dataStart, frames * format.BlockAlign);
-        return new AudioSource(AudioFormat.Wav, format.Channels, format.Rate, frames, truncated, format.Fold, 0,
+        return new AudioSource(AudioFormat.Wav, format.Channels, format.Rate, frames, truncated, gapless: !truncated, format.Fold, 0,
             () => new WavDecoder(data, format.Channels, format.Encoding));
     }
 
