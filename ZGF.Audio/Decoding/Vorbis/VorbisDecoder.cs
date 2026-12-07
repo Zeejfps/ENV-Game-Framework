@@ -83,6 +83,9 @@ internal sealed class VorbisDecoder : IAudioDecoder
 
     public long Position { get; private set; }
 
+    /// <summary>How many packets it has read since it was made: what a seek costs, for the tests.</summary>
+    internal long PacketsRead { get; private set; }
+
     /// <summary>Reads as <see cref="ReadUnclamped"/> does, then makes each sample finite and within −1 to 1: NaN
     /// becomes 0, the rest is clamped.</summary>
     public int Read(Span<float> into)
@@ -166,6 +169,7 @@ internal sealed class VorbisDecoder : IAudioDecoder
             return false;
         }
 
+        PacketsRead++;
         // The timeline measured these very packets.
         if (packet.Length > _packet.Length)
         {
