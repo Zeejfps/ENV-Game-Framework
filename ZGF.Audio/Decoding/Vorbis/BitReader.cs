@@ -86,11 +86,17 @@ internal ref struct BitReader
 
     private static ulong Mask(int bits) => bits == 64 ? ulong.MaxValue : (1UL << bits) - 1;
 
-    // Up to 32 bits from _bit, which callers have checked are within the data; bytes past the end are zeros.
+    // Up to 32 bits from _bit, which callers have checked are within the data; bytes past the end are zeros. With
+    // eight bytes left it reads them as one word (shift + 32 bits fit in 64), else byte by byte.
     private readonly ulong Peek(int bits)
     {
         var at = (int)(_bit >> 3);
         var shift = (int)(_bit & 7);
+        if (at + sizeof(ulong) <= _data.Length)
+        {
+            return System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(_data[at..]) >> shift;
+        }
+
         var needed = (shift + bits + 7) >> 3;
         ulong word = 0;
         for (var i = 0; i < needed && at + i < _data.Length; i++)

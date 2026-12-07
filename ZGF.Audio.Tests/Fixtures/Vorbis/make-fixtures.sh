@@ -107,6 +107,11 @@ rewrite start-offset long-mono-8k-q3.ogg start-offset.ogg shift 5000
 # Cut short inside its last page: no EOS, played to its last whole packet.
 rewrite truncated long-mono-8k-q3.ogg truncated.ogg cut-tail 700
 
+# For the decode speed benchmark: five seconds of stereo noise under tones, which takes the most bits to code. Its
+# metadata only (pcm_total and provenance): its decode, 1.7 MB, isn't kept.
+encode bench-stereo-44k-q6.ogg -f lavfi -i "aevalsrc=0.25*random(0)-0.125+0.3*sin(2*PI*440*t)|0.25*random(1)-0.125+0.3*sin(2*PI*587*t):s=44100:d=5" -c:a libvorbis -q:a 6
+"$work/vorbis-ref" bench-stereo-44k-q6.ogg "$work/bench.f32" bench-stereo-44k-q6.json "$encoder" "$command"
+
 # Hand-made streams for the decode paths no encoder takes (ZGF.Audio.Tests/VorbisSynthetic.cs): written by the test
 # project's builders, then decoded by libvorbis like the rest.
 set -- dotnet test ../../ --filter "FullyQualifiedName~VorbisSyntheticTests.The_committed_stream_is_the_builders"
