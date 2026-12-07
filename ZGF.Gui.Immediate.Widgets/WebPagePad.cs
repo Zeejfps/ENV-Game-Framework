@@ -106,7 +106,9 @@ public static class WebPagePad
             return;
         page.View.SendMouseWheel(center.X, center.Y, -scroll.X * StickWheel * ui.DeltaTime, -scroll.Y * StickWheel * ui.DeltaTime,
             WebInputModifiers.None);
-        ui.RequestFrame();
+        // An animation frame, as the scroll goes on while time passes: the next frame is then given the time since this one,
+        // which a frame asked for otherwise is not, and a stick held still would scroll nothing.
+        ui.RequestAnimationFrame();
     }
 
     /// <summary>How far the right stick at full tilt scrolls a page in a second, in wheel units (pixels).</summary>

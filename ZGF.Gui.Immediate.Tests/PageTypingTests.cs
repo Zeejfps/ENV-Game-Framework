@@ -72,6 +72,20 @@ public sealed class PageTypingTests
         Assert.Contains(_web.View!.Events, e => e.StartsWith("wheel ") && e.Contains(",-"));
     }
 
+    [Fact]
+    public void The_right_stick_held_still_under_the_keyboard_asks_for_animation_frames_so_each_frame_counts_time()
+    {
+        _typing = true;
+        _frames.Frame(300);
+        Assert.False(_frames.UpdateRequested);
+
+        _frames.MoveGamepadStick(GamepadStick.Right, 0f, 1f).Frame(3);
+
+        // The host gives a frame the time since the last only after one that asked for an animation or an update: a frame
+        // asked for any other way has none, and the stick held still would scroll nothing.
+        Assert.True(_frames.UpdateRequested);
+    }
+
     private sealed class RecordingViews : IWebViewFactory
     {
         public RecordingView? View { get; private set; }
