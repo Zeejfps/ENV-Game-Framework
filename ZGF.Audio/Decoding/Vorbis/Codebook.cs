@@ -18,10 +18,11 @@ internal sealed class Codebook
 
     private readonly float[]? _values;
 
-    private Codebook(int dimensions, int entries, int[] fast, int[] tree, float[]? values)
+    private Codebook(int dimensions, int entries, bool empty, int[] fast, int[] tree, float[]? values)
     {
         Dimensions = dimensions;
         Entries = entries;
+        IsEmpty = empty;
         _fast = fast;
         _tree = tree;
         _values = values;
@@ -31,18 +32,23 @@ internal sealed class Codebook
 
     public int Entries { get; }
 
+    /// <summary>No entry is used: nothing decodes from it.</summary>
+    public bool IsEmpty { get; }
+
     /// <summary>It has a lookup (type 1 or 2), so its entries are vectors.</summary>
     public bool HasValues => _values != null;
 
     /// <summary>The vector of <paramref name="entry"/>, an entry <see cref="TryDecode"/> gave.</summary>
     public ReadOnlySpan<float> ValuesOf(int entry) => _values.AsSpan(entry * Dimensions, Dimensions);
 
-    /// <summary>Reads one entry's code. At the packet's end, or for bits matching no entry, it fails and the reader is
-    /// ended (Vorbis I §3.3: both are end-of-packet).</summary>
+    /// <summary>Reads one entry's code. At the packet's end it fails and the reader is ended (Vorbis I §3.3). From an
+    /// empty book it fails and leaves the reader as it was, as libvorbis' vorbis_book_decode does: what reads next
+    /// reads on. Every other code matches an entry, since setup refuses a code with codewords left over (but for one
+    /// entry, which either bit selects).</summary>
     public bool TryDecode(ref BitReader reader, out int entry)
     {
         entry = 0;
-        if (reader.Ended)
+        if (reader.Ended || IsEmpty)
         {
             return false;
         }
@@ -118,7 +124,7 @@ internal sealed class Codebook
         var values = ReadLookup(ref reader, dimensions, entries, budget, ct);
         budget.Free(lengths);
         budget.TakeObject();
-        return new Codebook(dimensions, entries, fast, tree, values);
+        return new Codebook(dimensions, entries, used == 0, fast, tree, values);
     }
 
     // Codeword lengths, 0 for an unused entry; how many entries are used.

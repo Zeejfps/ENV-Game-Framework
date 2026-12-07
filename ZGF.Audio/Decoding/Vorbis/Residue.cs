@@ -3,7 +3,8 @@ namespace ZGF.Audio.Decoding.Vorbis;
 /// <summary>A residue's setup (Vorbis I §8): type 0, 1 or 2. Immutable: its books are its own.</summary>
 internal sealed partial class Residue
 {
-    private Residue(int type, int begin, int end, int partitionSize, int classifications, int classbook, int[][] books)
+    private Residue(int type, int begin, int end, int partitionSize, int classifications, int classbook, int classwords,
+        int stages, int[][] books)
     {
         Type = type;
         Begin = begin;
@@ -11,6 +12,8 @@ internal sealed partial class Residue
         PartitionSize = partitionSize;
         Classifications = classifications;
         Classbook = classbook;
+        Classwords = classwords;
+        Stages = stages;
         Books = books;
     }
 
@@ -26,6 +29,14 @@ internal sealed partial class Residue
 
     /// <summary>Decodes partition classes, a scalar per codeword: any lookup type.</summary>
     public int Classbook { get; }
+
+    /// <summary>How many classbook words name partition classes: Classifications to the classbook's Dimensions (at most
+    /// its entries). A larger word names none.</summary>
+    public int Classwords { get; }
+
+    /// <summary>The passes up to the last any classification has a book in: 0 to 8. A residue of 0 reads nothing
+    /// (libvorbis res0.c), not even its classwords.</summary>
+    public int Stages { get; }
 
     // Per classification, per pass 0 to 7, the stage book giving vectors; -1 where the pass has none.
     private int[][] Books { get; }
@@ -66,11 +77,13 @@ internal sealed partial class Residue
         }
 
         var cascades = budget.Array<int>(classifications);
+        var stages = 0;
         for (var c = 0; c < classifications; c++)
         {
             var low = (int)Header.Read(ref reader, 3);
             var high = Header.ReadFlag(ref reader) ? (int)Header.Read(ref reader, 5) : 0;
             cascades[c] = high * 8 + low;
+            stages = Math.Max(stages, Codebook.Ilog(cascades[c]));
         }
 
         var books = budget.References<int[]>(classifications);
@@ -102,7 +115,7 @@ internal sealed partial class Residue
 
         budget.Free(cascades);
         budget.TakeObject();
-        return new Residue(type, begin, end, partitionSize, classifications, classbook, books);
+        return new Residue(type, begin, end, partitionSize, classifications, classbook, (int)combinations, stages, books);
     }
 }
 

@@ -157,14 +157,18 @@ public class VorbisSetupTests
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(100)]
-    public void A_book_with_no_entry_used_reads_and_decoding_from_it_ends_the_packet(int entries)
+    public void A_book_with_no_entry_used_reads_and_decoding_from_it_fails_reading_nothing(int entries)
     {
-        // libvorbis takes such a book; it has no codes at all.
+        // libvorbis takes such a book; it has no codes at all, and vorbis_book_decode fails without reading: the
+        // packet reads on from where it was (the synthetic-empty-books fixture checks the decode against libvorbis).
         var book = Book(new TestBook(1, new int[entries]));
-        var bytes = new byte[] { 0xFF, 0x00 };
+        Assert.True(book.IsEmpty);
+        var bytes = new byte[] { 0xA5, 0x00 };
         var reader = new BitReader(bytes);
         Assert.False(book.TryDecode(ref reader, out _));
-        Assert.True(reader.Ended);
+        Assert.False(reader.Ended);
+        Assert.True(reader.TryRead(8, out var next));
+        Assert.Equal(0xA5u, next);
     }
 
     [Fact]

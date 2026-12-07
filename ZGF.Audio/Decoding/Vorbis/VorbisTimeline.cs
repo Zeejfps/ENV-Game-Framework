@@ -3,7 +3,14 @@ using ZGF.Audio.Decoding.Ogg;
 namespace ZGF.Audio.Decoding.Vorbis;
 
 /// <summary>A frame of the decoder's own output, counted from the first audio packet, before any trimming.</summary>
-internal readonly record struct DecodedFrame(long Value);
+internal readonly record struct DecodedFrame(long Value)
+{
+    /// <summary>The frame <paramref name="frames"/> after this one.</summary>
+    public DecodedFrame After(long frames) => new(Value + frames);
+
+    /// <summary>How many frames this one is before <paramref name="later"/> (negative if after it).</summary>
+    public long Before(DecodedFrame later) => later.Value - Value;
+}
 
 /// <summary>Where decoding may begin to reach a frame: decode the packet at <see cref="Predecessor"/> (its output
 /// dropped, as a stream's first packet yields none) and the next one's output begins at <see cref="Begins"/>.</summary>
@@ -55,11 +62,15 @@ internal sealed class VorbisTimeline
     /// <summary>The memory it holds: its anchors and itself.</summary>
     public long Bytes { get; }
 
+    /// <summary>The decoded frame that is played frame <paramref name="frame"/>, clamped to 0 to <see cref="Frames"/>:
+    /// the only way from one to the other.</summary>
+    public DecodedFrame DecodedOf(long frame) => new(Math.Clamp(frame, 0, Frames) + Discard);
+
     /// <summary>Where to begin decoding to reach played frame <paramref name="frame"/> (0 to
     /// <see cref="Frames"/>), and the decoded frame that is.</summary>
     public (SeekAnchor Anchor, DecodedFrame Target) AnchorFor(long frame)
     {
-        var target = new DecodedFrame(Math.Clamp(frame, 0, Frames) + Discard);
+        var target = DecodedOf(frame);
         var lo = 0;
         var hi = _anchorCount - 1;
         while (lo < hi)

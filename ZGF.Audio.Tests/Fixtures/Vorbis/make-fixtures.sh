@@ -106,3 +106,12 @@ rewrite start-offset long-mono-8k-q3.ogg start-offset.ogg shift 5000
 
 # Cut short inside its last page: no EOS, played to its last whole packet.
 rewrite truncated long-mono-8k-q3.ogg truncated.ogg cut-tail 700
+
+# Hand-made streams for the decode paths no encoder takes (ZGF.Audio.Tests/VorbisSynthetic.cs): written by the test
+# project's builders, then decoded by libvorbis like the rest.
+set -- dotnet test ../../ --filter "FullyQualifiedName~VorbisSyntheticTests.The_committed_stream_is_the_builders"
+ZGF_WRITE_SYNTHETIC="$(pwd)" "$@" > "$work/synthetic.log" 2>&1 || { cat "$work/synthetic.log" >&2; fail "couldn't write the synthetic streams"; }
+for name in synthetic-mono-r0 synthetic-stereo-r1 synthetic-stereo-r2 synthetic-submaps synthetic-single-entry synthetic-empty-books synthetic-residue-edges synthetic-type2-unaligned synthetic-floor-extremes; do
+    [ -f "$name.ogg" ] || fail "the builders didn't write $name.ogg"
+    ref "$name" "ZGF.Audio.Tests VorbisSynthetic.Make(\"$name\")" "ZGF_WRITE_SYNTHETIC=. $(quoted "$@")"
+done

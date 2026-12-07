@@ -1,0 +1,10 @@
+{
+  "channels": 2,
+  "rate": 44100,
+  "frames": 232064,
+  "pcm_total": 232064,
+  "order": "Vorbis I section 4.3.9",
+  "decoder": "Xiph.Org libVorbis 1.3.7",
+  "encoder": "ZGF.Audio.Tests VorbisSynthetic.Make(\"synthetic-stereo-r1\")",
+  "made_by": "ZGF_WRITE_SYNTHETIC=. dotnet test ../../ --filter 'FullyQualifiedName~VorbisSyntheticTests.The_committed_stream_is_the_builders'"
+}
