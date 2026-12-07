@@ -32,17 +32,18 @@ public sealed class WindowDialogTests
         }
     }
 
+    /// <summary>The dialog's title, which a test may change while it is open.</summary>
+    private string _title = "Export";
+
     private Ui.Scope OpenDialog(Ui ui)
     {
-        if (_back != null)
+        if (_smallest == null)
         {
-            var scope = ui.WindowDialog("export", "Export", ref _open, 300f, 200f, ref _bounds, _back, out var back);
+            var scope = ui.WindowDialog("export", _title, ref _open, 300f, 200f, ref _bounds, _back, out var back);
             if (back)
                 _backs++;
             return scope;
         }
-        if (_smallest == null)
-            return ui.WindowDialog("export", "Export", ref _open, 300f, 200f, ref _bounds);
         var smallest = _smallest.Value;
         return ui.WindowDialog("export", "Export", ref _open, 300f, 200f, ref _bounds, minWidth: smallest.Width, minHeight: smallest.Height);
     }
@@ -95,6 +96,48 @@ public sealed class WindowDialogTests
         Assert.True(arrow.X < window.X + 40f, $"the arrow stands at {arrow.X}, the window at {window.X}");
         Assert.Equal(1, _backs);
         Assert.True(_open);
+    }
+
+    private IEnumerable<string> Titles(UiFrames frames) =>
+        _host.CanvasOf(frames.Frame(WindowId)).Texts.Select(t => t.Inputs.Text).Where(t => t is "Export" or "Checkout");
+
+    [Fact]
+    public void A_new_title_turns_in_over_the_old_one_which_then_is_gone()
+    {
+        var frames = Opened(_host);
+        frames.FrameTime = 1f / 60f;
+
+        _title = "Checkout";
+        frames.Frame(2);
+        var turning = Titles(frames).ToList();
+        frames.Frame(30);
+
+        Assert.Equal(["Checkout", "Export"], turning.Order());
+        Assert.Equal(["Checkout"], Titles(frames));
+    }
+
+    [Fact]
+    public void An_arrow_back_that_comes_while_the_dialog_is_open_comes_in_and_then_can_be_pressed()
+    {
+        var frames = Opened(_host);
+        frames.FrameTime = 1f / 60f;
+
+        _back = "Back";
+        frames.Frame(2);
+        var coming = frames.Frame(ui => ui.TryGetRect(ui.GetId(UiWidgets.BackButtonId(ui.GetId("export"))), out _));
+        frames.Frame(30);
+        frames.ClickOn(ui => ui.GetId(UiWidgets.BackButtonId(ui.GetId("export"))));
+
+        Assert.True(coming);
+        Assert.Equal(1, _backs);
+    }
+
+    [Fact]
+    public void A_dialog_opening_shows_its_title_at_once()
+    {
+        var frames = Opened(_host);
+
+        Assert.Equal(["Export"], Titles(frames));
     }
 
     [Fact]

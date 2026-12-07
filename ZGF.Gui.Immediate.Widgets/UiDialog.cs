@@ -302,13 +302,17 @@ public static partial class UiWidgets
     internal static string BackButtonId(int dialogId) => "dialog-back-" + dialogId.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>The arrow back, drawn as the close button is, a square of <paramref name="size"/> filled only while hovered or
-    /// held, the arrow lighting with it; whether it was pressed.</summary>
-    private static bool BackButton(Ui ui, string id, string name, float size)
+    /// held, the arrow lighting with it; <paramref name="shown"/> of the way in, fading and sliding in from the left, and
+    /// pressable only while <paramref name="live"/>, as it is not while it goes. Whether it was pressed.</summary>
+    private static bool BackButton(Ui ui, string id, string name, float size, float shown, bool live)
     {
         var theme = ui.Theme;
-        var state = ui.CloseButtonBehavior(ui.GetId(id));
-        ui.Semantics(state.Id, SemanticRole.Button, name);
-        ui.Tooltip(state.Id, name);
+        var state = live ? ui.CloseButtonBehavior(ui.GetId(id)) : default;
+        if (live)
+        {
+            ui.Semantics(state.Id, SemanticRole.Button, name);
+            ui.Tooltip(state.Id, name);
+        }
         using (ui.Box(state.Id, new Box
         {
             Width = size,
@@ -317,6 +321,8 @@ public static partial class UiWidgets
             AlignY = Align.Center,
             Radius = theme.CornerRadius,
             Background = theme.ControlFill(state.Down, state.Hovered),
+            Opacity = shown < 1f ? shown : null,
+            Transform = shown < 1f ? new UiTransform(offsetX: -HeaderSlide * (1f - shown)) : null,
         }))
         {
             ui.Glyph(BackArrow, CloseGlyphColor(theme, state.Hovered || state.FocusVisible, hideIdle: false), theme.IconSize,
@@ -324,6 +330,37 @@ public static partial class UiWidgets
             if (state.FocusVisible) FocusRing(ui, theme.CornerRadius);
         }
         return state.Activated;
+    }
+
+    /// <summary>How long a dialog's header takes to turn: a new title fading in as it slides the last of
+    /// <see cref="HeaderSlide"/> into place while the old one fades out the other way, and the arrow back coming in or
+    /// going, the title sliding over to make room for it or to take its place.</summary>
+    public const float HeaderTurnSeconds = 0.22f;
+
+    private const float HeaderSlide = 10f;
+
+    /// <summary>What a dialog's header showed, and when it last turned, so it turns rather than jumps.</summary>
+    private sealed class HeaderShown
+    {
+        public bool Seen;
+        public string Title = "";
+        public string? Before;
+        public double TitleAt = double.NegativeInfinity;
+
+        /// <summary>The arrow's name, kept while it goes.</summary>
+        public string? Back;
+
+        public bool BackOn;
+        public double BackAt = double.NegativeInfinity;
+    }
+
+    /// <summary>How far, eased, a turn begun at <paramref name="at"/> has gone, keeping frames coming until it has.</summary>
+    private static float HeaderTurn(Ui ui, double at)
+    {
+        var progress = (float)Math.Clamp((ui.Time - at) / HeaderTurnSeconds, 0, 1);
+        if (progress < 1f)
+            ui.RequestAnimationFrame();
+        return Ease.OutCubic(progress);
     }
 
     /// <summary>The dialog's title, led by an arrow back named <paramref name="back"/> where one is given, and its close
@@ -335,22 +372,58 @@ public static partial class UiWidgets
         var closeSize = theme.IconButtonSize;
         var clicked = false;
         backPressed = false;
+        // A title or an arrow changed turns the header; as the dialog opens it shows what it shows at once.
+        var shown = ui.GetState<HeaderShown>(HashCode.Combine(dialogId, "header"));
+        if (!shown.Seen || ui.OpenedThisFrame(dialogId))
+        {
+            (shown.Seen, shown.Title, shown.Before, shown.TitleAt) = (true, title, null, double.NegativeInfinity);
+            (shown.Back, shown.BackOn, shown.BackAt) = (back, back != null, double.NegativeInfinity);
+        }
+        if (shown.Title != title)
+            (shown.Before, shown.Title, shown.TitleAt) = (shown.Title, title, ui.Time);
+        if (shown.BackOn != (back != null))
+            (shown.BackOn, shown.BackAt) = (back != null, ui.Time);
+        if (back != null)
+            shown.Back = back;
+        var turned = HeaderTurn(ui, shown.TitleAt);
+        var arrowIn = shown.BackOn ? HeaderTurn(ui, shown.BackAt) : 1f - HeaderTurn(ui, shown.BackAt);
+        var arrowName = arrowIn > 0f ? shown.Back : null;
+        var arrow = arrowName != null;
         // With the arrow, the title stands in the middle of the row beside it, a little nearer it than the gap a row keeps.
-        var row = back == null
+        var row = !arrow
             ? new Box { Height = closeButton ? closeSize : Sizing.Fit(), Gap = theme.Gap }
             : new Box { Height = closeSize, Gap = theme.Gap / 2f, AlignY = Align.Center };
         using (ui.Row(row))
         {
-            if (back != null)
-                backPressed = BackButton(ui, BackButtonId(dialogId), back, closeSize);
-            ui.Text(title, size: theme.FontSizeTitle, bold: true, overflow: TextOverflow.Ellipsis);
-            ui.Leaf(new Box { Width = Sizing.Grow(), Height = 0f });
+            if (arrowName != null)
+                backPressed = BackButton(ui, BackButtonId(dialogId), arrowName, closeSize, arrowIn, live: back != null);
+            // The title is laid out beside the arrow, drawn back where it stood without one by as much as the arrow is not yet in.
+            var makingRoom = arrow ? -(closeSize + theme.Gap / 2f) * (1f - arrowIn) : 0f;
+            using (ui.Row(new Box { Width = Sizing.Grow() }))
+            {
+                ui.Text(title, Look(turned, makingRoom + HeaderSlide * (1f - turned)), size: theme.FontSizeTitle, bold: true,
+                    overflow: TextOverflow.Ellipsis);
+                // The title it turns from, over where the new one stands, fading out as it slides the other way.
+                if (turned < 1f && shown.Before != null)
+                {
+                    using (ui.Float(0f, 0f, box: Look(1f - turned, makingRoom - HeaderSlide * turned)))
+                        ui.Text(shown.Before, size: theme.FontSizeTitle, bold: true, overflow: TextOverflow.Ellipsis);
+                }
+            }
             if (closeButton && ui.CloseButton(CloseButtonId(dialogId), closeSize))
                 clicked = true;
         }
         ui.Leaf(new Box { Width = Sizing.Grow(), Height = theme.SeparatorWidth, Background = theme.Separator });
         return clicked;
     }
+
+    /// <summary>A box drawn <paramref name="opacity"/> opaque and <paramref name="offsetX"/> points along, as a header's title
+    /// is while it turns; plain once it has.</summary>
+    private static Box Look(float opacity, float offsetX) => new()
+    {
+        Opacity = opacity < 1f ? opacity : null,
+        Transform = offsetX != 0f ? new UiTransform(offsetX: offsetX) : null,
+    };
 
     /// <summary>The room a dialog's body keeps inside its scroll: none, or where the theme rings focus outside a widget, the
     /// ring's reach, so the ring of a button at the body's edge, as its actions are, shows whole rather than cut by the scroll.</summary>
