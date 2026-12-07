@@ -8,6 +8,10 @@ public enum AudioLimit
     SampleRate,
     Duration,
     DecoderMemory,
+
+    /// <summary>The memory a source holds once for all its voices (a Vorbis setup's codebooks and tables, its seek
+    /// points), or needs at once while opening.</summary>
+    SourceMemory,
 }
 
 /// <summary>What a source may be, checked as it is opened. Immutable.</summary>
@@ -26,6 +30,10 @@ public sealed record AudioOpenLimits
 
     /// <summary>The most working memory one voice's decoder may hold.</summary>
     public long MostDecoderBytes { get; init; } = 8L * 1024 * 1024;
+
+    /// <summary>The most memory one source may hold for all its voices, and need at once while it opens: a Vorbis
+    /// setup's codebooks and tables and its seek points. Not counted per voice.</summary>
+    public long MostSourceBytes { get; init; } = 16L * 1024 * 1024;
 
     /// <summary>The most channels any source may have, whatever the limits say: the engine folds 1 to 8.</summary>
     internal const int ChannelCeiling = 8;
@@ -51,6 +59,11 @@ public sealed record AudioOpenLimits
         if (MostDecoderBytes < 0)
         {
             throw new ArgumentOutOfRangeException(nameof(MostDecoderBytes), MostDecoderBytes, "The decoder limit can't be negative.");
+        }
+
+        if (MostSourceBytes < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(MostSourceBytes), MostSourceBytes, "The source limit can't be negative.");
         }
     }
 }

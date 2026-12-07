@@ -54,7 +54,7 @@ public sealed class AudioOpener
             {
                 AudioKind.Wav => new AudioOpen.Opened(WavSource.Open(bytes, limits, ct)),
                 AudioKind.Mp3 => new AudioOpen.Unsupported("MP3"),
-                AudioKind.Vorbis or AudioKind.Opus or AudioKind.OtherOgg => OpenOgg(bytes, ct),
+                AudioKind.Vorbis or AudioKind.Opus or AudioKind.OtherOgg => OpenOgg(bytes, limits, ct),
                 AudioKind.Flac => new AudioOpen.Unsupported("FLAC"),
                 AudioKind.Mp4 => new AudioOpen.Unsupported("MP4 audio (AAC)"),
                 AudioKind.Midi => new AudioOpen.Unsupported("MIDI"),
@@ -80,9 +80,9 @@ public sealed class AudioOpener
 
     /// <summary>Any Ogg file: its streams are found from its pages, not from its first page alone, so a Vorbis stream
     /// after another codec's is still found.</summary>
-    private static AudioOpen OpenOgg(byte[] bytes, CancellationToken ct)
+    private static AudioOpen OpenOgg(byte[] bytes, AudioOpenLimits limits, CancellationToken ct)
     {
-        OggStream.FindVorbis(bytes, ct);
+        OggStream.FindVorbis(bytes, new SourceBudget(limits.MostSourceBytes), ct);
         return new AudioOpen.Unsupported("Ogg Vorbis");
     }
 }

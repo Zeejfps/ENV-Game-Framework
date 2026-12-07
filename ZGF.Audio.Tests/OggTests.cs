@@ -5,7 +5,7 @@ namespace ZGF.Audio.Tests;
 
 public class OggTests
 {
-    private static OggStream Find(byte[] file) => OggStream.FindVorbis(file, CancellationToken.None);
+    private static OggStream Find(byte[] file) => OggStream.FindVorbis(file, new SourceBudget(long.MaxValue), CancellationToken.None);
 
     private static string Malformed(byte[] file) => Assert.Throws<AudioFormatException>(() => Find(file)).Message;
 
@@ -13,7 +13,7 @@ public class OggTests
 
     private static List<(OggPacket Packet, byte[] Bytes)> ReadAll(byte[] file, OggStream stream)
     {
-        var reader = new OggPackets(file, stream);
+        var reader = new OggPackets(file, stream, CancellationToken.None);
         var all = new List<(OggPacket, byte[])>();
         var buffer = new byte[file.Length];
         while (reader.TryNext(buffer, out var packet))
@@ -68,7 +68,7 @@ public class OggTests
         var file = OggBuild.File(OggBuild.Stream(5, [OggBuild.VorbisId(), .. packets], segmentsPerPage: 4));
         var stream = Find(file);
         var all = ReadAll(file, stream);
-        var reader = new OggPackets(file, stream);
+        var reader = new OggPackets(file, stream, CancellationToken.None);
         var buffer = new byte[4096];
         foreach (var k in new[] { 7, 0, 19, 3, 20, 12 })
         {
@@ -83,7 +83,7 @@ public class OggTests
     public void A_short_buffer_gets_the_packets_first_bytes_and_its_whole_length()
     {
         var file = OggBuild.File(OggBuild.Vorbis(5, OggBuild.Packet(600, 42)));
-        var reader = new OggPackets(file, Find(file));
+        var reader = new OggPackets(file, Find(file), CancellationToken.None);
         var two = new byte[2];
         Assert.True(reader.TryNext(two, out _));
         Assert.True(reader.TryNext(two, out var packet));
@@ -226,13 +226,14 @@ public class OggTests
         Assert.True(stream.Ended);
     }
 
-    public static TheoryData<string> CheckFailures => ["continued", "granule-back", "granule-without-packet", "eos-open"];
+    public static TheoryData<string> CheckFailures => ["continued", "granule-back", "granule-without-packet", "packet-without-granule", "eos-open"];
 
     private static TestPage Broken(TestPage page, string how) => how switch
     {
         "continued" => page with { Flags = (byte)(page.Flags | TestPage.Continued) },
         "granule-back" => page with { Granule = 0 },
         "granule-without-packet" => page with { Lacing = [255], Body = new byte[255], Granule = 9 },
+        "packet-without-granule" => page with { Granule = -1 },
         "eos-open" => page with { Lacing = [255], Body = new byte[255], Granule = -1, Flags = TestPage.Eos },
         _ => throw new ArgumentOutOfRangeException(nameof(how)),
     };
@@ -439,11 +440,11 @@ public class OggTests
         var file = OggBuild.File(pages);
         var stream = Find(file);
         var starts = ReadAll(file, stream).Select(r => r.Packet.Start).ToList();
-        var other = new OggPackets(file, Find(file));
+        var other = new OggPackets(file, Find(file), CancellationToken.None);
         Assert.Throws<ArgumentOutOfRangeException>(() => other.MoveTo(starts[2]));
         Assert.Throws<ArgumentOutOfRangeException>(() => other.MoveTo(default));
 
-        var reader = new OggPackets(file, stream);
+        var reader = new OggPackets(file, stream, CancellationToken.None);
         reader.MoveTo(starts[2]);
         Assert.True(reader.TryNext(new byte[16], out var packet));
         Assert.Equal(9, packet.Length);
@@ -466,58 +467,60 @@ public class OggTests
         return damage;
     }
 
-    /// <summary>Runs <paramref name="find"/> uncancelled (it must take at least 200 ms), then again cancelled 20 ms
-    /// in: it must stop in under half the uncancelled time.</summary>
-    private static void CancelsPromptly(Action<CancellationToken> find)
+    // Discovery's loops check cancellation every 256 pages (or places tried), never before the first: with a cancelled
+    // token, 255 finish and the 256th is cancelled.
+    private static readonly CancellationToken Cancelled = new(canceled: true);
+
+    [Theory]
+    [InlineData(256, false)]
+    [InlineData(257, true)]
+    public void Reading_the_opening_group_checks_cancellation_every_256_pages(int streams, bool cancels)
     {
-        var whole = System.Diagnostics.Stopwatch.StartNew();
-        try
+        // No Vorbis stream in it, so finding stops after the group.
+        var file = OggBuild.File(Enumerable.Range(10, streams).Select(i => new TestPage((uint)i, 0, TestPage.Bos, -1, [], [])));
+        if (cancels)
         {
-            find(CancellationToken.None);
+            Assert.ThrowsAny<OperationCanceledException>(() => OggStream.FindVorbis(file, new SourceBudget(long.MaxValue), Cancelled));
         }
-        catch (AudioFormatException)
+        else
         {
+            Assert.Equal("Ogg", Assert.Throws<AudioUnsupportedException>(() => OggStream.FindVorbis(file, new SourceBudget(long.MaxValue), Cancelled)).Format);
         }
-        catch (AudioUnsupportedException)
-        {
-        }
-
-        whole.Stop();
-        Assert.True(whole.ElapsedMilliseconds >= 200, $"The input takes only {whole.ElapsedMilliseconds} ms.");
-
-        using var source = new CancellationTokenSource(TimeSpan.FromMilliseconds(20));
-        var cancelled = System.Diagnostics.Stopwatch.StartNew();
-        Assert.ThrowsAny<OperationCanceledException>(() => find(source.Token));
-        Assert.True(cancelled.ElapsedMilliseconds < whole.ElapsedMilliseconds / 2,
-            $"Stopped after {cancelled.ElapsedMilliseconds} ms of {whole.ElapsedMilliseconds}.");
     }
 
-    /// <summary>A page holding one packet of 254 * 255 bytes, the most a page holds.</summary>
-    private static TestPage FullPage(uint serial, uint sequence, byte flags, long granule) =>
-        new(serial, sequence, flags, granule, Enumerable.Repeat((byte)255, 254).Append((byte)0).ToArray(), new byte[254 * 255]);
-
-    [Fact]
-    public void A_long_damaged_tail_is_cancelled_while_it_is_scanned()
+    [Theory]
+    [InlineData(255, false)]
+    [InlineData(256, true)]
+    public void Checking_the_streams_pages_checks_cancellation_every_256_pages(int pages, bool cancels)
     {
-        var file = OggBuild.Concat([OggBuild.File(FourPages()), CostlyDamage(2_000_000)]);
-        CancelsPromptly(ct => OggStream.FindVorbis(file, ct));
+        var packets = Enumerable.Range(1, pages - 1).Select(i => OggBuild.Packet(9, (byte)i));
+        var file = OggBuild.File(OggBuild.Stream(1, [OggBuild.VorbisId(), .. packets], breakAfter: Enumerable.Range(0, pages).ToHashSet()));
+        if (cancels)
+        {
+            Assert.ThrowsAny<OperationCanceledException>(() => OggStream.FindVorbis(file, new SourceBudget(long.MaxValue), Cancelled));
+        }
+        else
+        {
+            Assert.True(OggStream.FindVorbis(file, new SourceBudget(long.MaxValue), Cancelled).Ended);
+        }
     }
 
-    [Fact]
-    public void A_large_opening_group_is_cancelled_while_it_is_read()
+    [Theory]
+    [InlineData(255, false)]
+    [InlineData(256, true)]
+    public void Scanning_damage_checks_cancellation_every_256_places_tried(int places, bool cancels)
     {
-        // No Vorbis stream in it, so finding stops after the group and only its reading can be cancelled.
-        var file = OggBuild.File(Enumerable.Range(10, 2000).Select(i => FullPage((uint)i, 0, TestPage.Bos, -1)));
-        CancelsPromptly(ct => OggStream.FindVorbis(file, ct));
-    }
-
-    [Fact]
-    public void A_long_stream_is_cancelled_while_its_pages_are_checked()
-    {
-        var pages = new List<TestPage> { new(1, 0, TestPage.Bos, 0, [30], OggBuild.VorbisId()) };
-        pages.AddRange(Enumerable.Range(1, 2000).Select(i => FullPage(1, (uint)i, 0, i)));
-        var file = OggBuild.File(pages);
-        CancelsPromptly(ct => OggStream.FindVorbis(file, ct));
+        var p = FourPages();
+        var fake = p[1].Bytes(badCrc: true);
+        var file = OggBuild.Concat([OggBuild.File(p), .. Enumerable.Repeat(fake, places)]);
+        if (cancels)
+        {
+            Assert.ThrowsAny<OperationCanceledException>(() => OggStream.FindVorbis(file, new SourceBudget(long.MaxValue), Cancelled));
+        }
+        else
+        {
+            Assert.True(OggStream.FindVorbis(file, new SourceBudget(long.MaxValue), Cancelled).Ended);
+        }
     }
 
     [Fact]
@@ -541,7 +544,7 @@ public class OggTests
     {
         var packets = Enumerable.Range(0, 2000).Select(i => OggBuild.Packet(3, (byte)i)).ToArray();
         var file = OggBuild.File(OggBuild.Stream(1, [OggBuild.VorbisId(), .. packets], segmentsPerPage: 1));
-        Assert.ThrowsAny<OperationCanceledException>(() => OggStream.FindVorbis(file, new CancellationToken(canceled: true)));
+        Assert.ThrowsAny<OperationCanceledException>(() => OggStream.FindVorbis(file, new SourceBudget(long.MaxValue), new CancellationToken(canceled: true)));
     }
 
     [Fact]

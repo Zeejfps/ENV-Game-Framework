@@ -3,13 +3,15 @@ namespace ZGF.Audio.Decoding.Ogg;
 /// <summary>A whole packet of the stream.</summary>
 /// <param name="Start">Where it begins, to come back to with <see cref="OggPackets.MoveTo"/>.</param>
 /// <param name="Length">Its length in bytes, however many were copied.</param>
-/// <param name="PageGranule">The granule of the page it ends on, when it is the last packet to end there; else null.</param>
+/// <param name="PageGranule">The granule of the page it ends on, when it is the last packet to end there; else null.
+/// Never null for the last packet to end on a page: a checked stream's page where a packet ends gives its granule.</param>
 /// <param name="StartsPage">It begins its page (the page's first segment, not continuing an earlier packet).</param>
 /// <param name="EndsStream">It is the last packet of an EOS page.</param>
 internal readonly record struct OggPacket(OggPackets.PacketStart Start, int Length, Granule? PageGranule, bool StartsPage, bool EndsStream);
 
 /// <summary>Reads the packets of a checked <see cref="OggStream"/> in order, from its first or from any packet's
-/// start, copying each into a caller's buffer. One reader per user; not thread-safe. Allocates nothing.</summary>
+/// start, copying each into a caller's buffer. One reader per user; not thread-safe. Allocates nothing. A reader made
+/// while opening is given the open's cancellation, checked every 256 pages it walks; a decoder's is given none.</summary>
 internal sealed class OggPackets
 {
     private readonly byte[] _file;
@@ -20,10 +22,16 @@ internal sealed class OggPackets
     private int _segment;
     private int _bodyAt;
 
-    public OggPackets(byte[] file, OggStream stream)
+    private const int PagesBetweenCancelChecks = 256;
+
+    private readonly CancellationToken _ct;
+    private int _pagesWalked;
+
+    public OggPackets(byte[] file, OggStream stream, CancellationToken ct)
     {
         _file = file;
         _stream = stream;
+        _ct = ct;
         if (!OggPage.TryRead(file, stream.First, out _page))
         {
             throw new InvalidOperationException("A checked Ogg stream has a damaged first page.");
@@ -63,6 +71,111 @@ internal sealed class OggPackets
             return true;
         }
     }
+
+    /// <summary>Reads a packet's bytes in place, a piece at a time, from its start to its end: for a packet too big to
+    /// copy whole only to check its fields. Moving it moves no reader.</summary>
+    public struct PacketBytes
+    {
+        private readonly OggPackets _owner;
+        private OggPage _page;
+        private int _segment;
+        private int _bodyAt;
+        private int _left;
+        private bool _lastLace;
+
+        internal PacketBytes(OggPackets owner, PacketStart start)
+        {
+            _owner = owner;
+            if (!ReferenceEquals(start.Stream, owner._stream) || !OggPage.TryRead(owner._file, start.Page, out _page))
+            {
+                throw new ArgumentOutOfRangeException(nameof(start), start, "Not a packet start of this stream.");
+            }
+
+            var lacing = _page.Lacing(owner._file);
+            _segment = start.Segment;
+            _bodyAt = _page.BodyStart;
+            for (var i = 0; i < _segment; i++)
+            {
+                _bodyAt += lacing[i];
+            }
+
+            _left = lacing[_segment];
+            _lastLace = _left < 255;
+        }
+
+        /// <summary>Copies the next bytes of the packet into all of <paramref name="into"/>; false where the packet
+        /// ends first (or the stream does, cutting it short).</summary>
+        public bool TryRead(Span<byte> into)
+        {
+            while (into.Length > 0)
+            {
+                if (!Ahead())
+                {
+                    return false;
+                }
+
+                var count = Math.Min(_left, into.Length);
+                _owner._file.AsSpan(_bodyAt, count).CopyTo(into);
+                into = into[count..];
+                _bodyAt += count;
+                _left -= count;
+            }
+
+            return true;
+        }
+
+        /// <summary>Passes over the next <paramref name="count"/> bytes of the packet; false where it ends first.</summary>
+        public bool TrySkip(long count)
+        {
+            while (count > 0)
+            {
+                if (!Ahead())
+                {
+                    return false;
+                }
+
+                var step = (int)Math.Min(_left, count);
+                count -= step;
+                _bodyAt += step;
+                _left -= step;
+            }
+
+            return true;
+        }
+
+        // Stands on a byte of the packet, moving on through its segments and pages; false at its end.
+        private bool Ahead()
+        {
+            while (_left == 0)
+            {
+                if (_lastLace)
+                {
+                    return false;
+                }
+
+                _segment++;
+                while (_segment >= _page.Segments)
+                {
+                    if (!_owner.NextOwnPage(_page.End, out _page))
+                    {
+                        return false;
+                    }
+
+                    _segment = 0;
+                    _bodyAt = _page.BodyStart;
+                }
+
+                _left = _page.Lacing(_owner._file)[_segment];
+                _lastLace = _left < 255;
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>The bytes of the packet at <paramref name="start"/>, to read in place.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">It is another stream's start, or a default one.</exception>
+    public PacketBytes BytesOf(PacketStart start) => new(this, start);
 
     /// <summary>Moves to a packet's start, as an earlier <see cref="OggPacket.Start"/> of a reader of this stream gave
     /// it.</summary>
@@ -166,6 +279,11 @@ internal sealed class OggPackets
         var at = from;
         while (at.Value < _stream.End.Value)
         {
+            if (++_pagesWalked % PagesBetweenCancelChecks == 0)
+            {
+                _ct.ThrowIfCancellationRequested();
+            }
+
             if (!OggPage.TryRead(_file, at, out page))
             {
                 throw new InvalidOperationException("A checked Ogg stream has a damaged page.");

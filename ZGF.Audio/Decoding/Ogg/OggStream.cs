@@ -2,8 +2,9 @@ namespace ZGF.Audio.Decoding.Ogg;
 
 /// <summary>The one Vorbis logical stream of an Ogg file, its pages checked: it starts at a BOS page in the file's
 /// opening group of BOS pages, its sequence numbers run on from 0 with none missing, each page's continued flag agrees
-/// with the page before, a page where no packet ends says so (granule -1), granules never go back, and between its first
-/// and last page the file is whole pages (its own or other streams'). Built only by <see cref="FindVorbis"/>.</summary>
+/// with the page before, a page gives a granule just when a packet ends on it (else -1), granules never go back, and
+/// between its first and last page the file is whole pages (its own or other streams'). Built only by
+/// <see cref="FindVorbis"/>.</summary>
 internal sealed class OggStream
 {
     private const int PagesBetweenCancelChecks = 256;
@@ -37,51 +38,66 @@ internal sealed class OggStream
     /// or a stream begins inside it.</exception>
     /// <exception cref="AudioUnsupportedException">There is no Vorbis stream (the first stream's codec is named),
     /// more than one, or the file is chained (a stream begins after the Vorbis stream ends).</exception>
-    public static OggStream FindVorbis(ReadOnlySpan<byte> file, CancellationToken ct)
+    /// <exception cref="AudioLimitException">The table of the file's serial numbers would pass the budget.</exception>
+    public static OggStream FindVorbis(ReadOnlySpan<byte> file, SourceBudget budget, CancellationToken ct)
     {
         if (!OggPage.TryRead(file, new OggOffset(0), out var page) || !page.Bos)
         {
             throw new AudioFormatException("The file's first Ogg page is damaged.");
         }
 
-        // The opening group: every stream's BOS page comes before any other page (RFC 3533).
-        var serials = new HashSet<uint>();
-        var vorbis = new List<OggPage>();
+        // The opening group: every stream's BOS page comes before any other page (RFC 3533). Its serials go in a table
+        // grown through the budget, sorted once the group ends, to find repeats and look pages' streams up.
+        var serials = budget.Array<uint>(16);
+        var streams = 0;
+        var vorbisStreams = 0;
+        var vorbis = default(OggPage);
         string? firstCodec = null;
         var at = new OggOffset(0);
         while (OggPage.TryRead(file, at, out page) && page.Bos)
         {
-            if (serials.Count % PagesBetweenCancelChecks == 0)
+            if (streams > 0 && streams % PagesBetweenCancelChecks == 0)
             {
                 ct.ThrowIfCancellationRequested();
             }
 
-            if (!serials.Add(page.Serial))
+            if (streams == serials.Length)
             {
-                throw new AudioFormatException("Two streams in the file share a serial number.");
+                serials = budget.Grow(serials);
             }
 
+            serials[streams++] = page.Serial;
             var codec = CodecOf(file, page);
             firstCodec ??= codec;
-            if (codec == VorbisCodec)
+            if (codec == VorbisCodec && vorbisStreams++ == 0)
             {
-                vorbis.Add(page);
+                vorbis = page;
             }
 
             at = page.End;
         }
 
-        if (vorbis.Count == 0)
+        var known = serials.AsSpan(0, streams);
+        known.Sort();
+        for (var i = 1; i < known.Length; i++)
+        {
+            if (known[i] == known[i - 1])
+            {
+                throw new AudioFormatException("Two streams in the file share a serial number.");
+            }
+        }
+
+        if (vorbisStreams == 0)
         {
             throw new AudioUnsupportedException(firstCodec!);
         }
 
-        if (vorbis.Count > 1)
+        if (vorbisStreams > 1)
         {
             throw new AudioUnsupportedException("Ogg with several Vorbis streams");
         }
 
-        var serial = vorbis[0].Serial;
+        var serial = vorbis.Serial;
         var groupEnd = at.Value;
         var expected = 0u;
         var openPacket = false;
@@ -125,7 +141,7 @@ internal sealed class OggStream
 
             if (page.Serial != serial)
             {
-                if (!serials.Contains(page.Serial) && !ended && broken == null)
+                if (known.BinarySearch(page.Serial) < 0 && !ended && broken == null)
                 {
                     throw new AudioFormatException("A page belongs to no stream the file began.");
                 }
@@ -164,16 +180,15 @@ internal sealed class OggStream
             expected++;
             openPacket = nextOpen;
 
-            if (page.CompletedPackets(file) > 0 && page.Granule != null)
-            {
-                lastGranule = page.Granule;
-            }
+            lastGranule = page.Granule ?? lastGranule;
 
             end = page.End;
             ended = page.Eos;
         }
 
-        return new OggStream(serial, vorbis[0].Start, end, ended);
+        budget.Free(serials);
+        budget.TakeObject();
+        return new OggStream(serial, vorbis.Start, end, ended);
     }
 
     // Why a page of the stream doesn't follow on from the ones before; null when it does.
@@ -192,9 +207,12 @@ internal sealed class OggStream
                 : "A page continues a packet no page left open.";
         }
 
-        if (page.CompletedPackets(file) == 0 && page.Granule != null)
+        // RFC 3533: granule -1 says no packet ends on the page, and only that.
+        if ((page.CompletedPackets(file) == 0) != (page.Granule == null))
         {
-            return "A page where no packet ends gives a granule.";
+            return page.Granule == null
+                ? "A page where a packet ends gives no granule."
+                : "A page where no packet ends gives a granule.";
         }
 
         if (page.Granule != null && lastGranule != null && page.Granule.Value.Value < lastGranule.Value.Value)
