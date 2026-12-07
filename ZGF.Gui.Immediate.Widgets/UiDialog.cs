@@ -1,6 +1,7 @@
 using ZGF.Desktop;
 using ZGF.Geometry;
 using ZGF.KeyboardModule;
+using ZGF.Svg;
 
 namespace ZGF.Gui.Immediate.Widgets;
 
@@ -80,7 +81,7 @@ public static partial class UiWidgets
         var dismissed = escaped || backdrop.Pressed;
 
         Card(ui, dialogId, box, arrived);
-        if (DialogHeader(ui, dialogId, title, closeButton))
+        if (DialogHeader(ui, dialogId, title, closeButton, back: null, out _))
             dismissed = true;
         if (dismissed)
             Dismiss(ui, ref open);
@@ -154,7 +155,7 @@ public static partial class UiWidgets
             Padding = theme.DialogMargin,
         });
         Card(ui, dialogId, box, left);
-        DialogHeader(ui, dialogId, title, closeButton);
+        DialogHeader(ui, dialogId, title, closeButton, back: null, out _);
         ui.Scroll(HashCode.Combine(dialogId, "body"), new Box { Height = Sizing.Grow(), Gap = theme.Gap, Padding = BodyPadding(theme) });
         return dialog;
     }
@@ -181,8 +182,20 @@ public static partial class UiWidgets
     /// <see cref="Ui.Scope.IsOpen"/>; dispose either way.
     /// </summary>
     public static Ui.Scope WindowDialog(this Ui ui, string id, string title, ref bool open, float width, float height, ref WindowBounds? bounds,
-        bool closeOnEscape = true, float minWidth = MinWindowWidth, float minHeight = MinWindowHeight)
+        bool closeOnEscape = true, float minWidth = MinWindowWidth, float minHeight = MinWindowHeight) =>
+        WindowDialog(ui, id, title, ref open, width, height, ref bounds, back: null, out _, closeOnEscape, minWidth, minHeight);
+
+    /// <summary>
+    /// A <see cref="WindowDialog(Ui, string, string, ref bool, float, float, ref WindowBounds?, bool, float, float)"/> whose
+    /// title is led, while <paramref name="back"/> is given, by an arrow pointing back, named <paramref name="back"/> for its
+    /// tooltip and for assistive tech, to step back from a page of the dialog to the one before it, as a browser's back does;
+    /// <paramref name="backPressed"/> is whether it was pressed this frame. Nothing else steps back: Escape still closes the
+    /// dialog where <paramref name="closeOnEscape"/>, as the close button does.
+    /// </summary>
+    public static Ui.Scope WindowDialog(this Ui ui, string id, string title, ref bool open, float width, float height, ref WindowBounds? bounds,
+        string? back, out bool backPressed, bool closeOnEscape = true, float minWidth = MinWindowWidth, float minHeight = MinWindowHeight)
     {
+        backPressed = false;
         if (!open) return default;
 
         var theme = ui.Theme;
@@ -197,7 +210,7 @@ public static partial class UiWidgets
         var content = native ? WindowFrameBox(theme) : WindowCardBox(theme);
         ui.Column(content);
         var handle = ui.InteractBackground(HashCode.Combine(dialogId, "drag"), windowId);
-        if (DialogHeader(ui, dialogId, title, closeButton: true))
+        if (DialogHeader(ui, dialogId, title, closeButton: true, back, out backPressed))
             dismissed = true;
         if (native)
         {
@@ -281,15 +294,55 @@ public static partial class UiWidgets
         Shadow = theme.DialogShadow,
     };
 
-    /// <summary>The dialog's title and close button over a separator. Returns whether the close
-    /// button was clicked.</summary>
-    private static bool DialogHeader(Ui ui, int dialogId, string title, bool closeButton)
+    /// <summary>The arrow leading a dialog's title while it can step back.</summary>
+    private static readonly IconGlyph BackArrow = IconGlyph.FromSvg(SvgDocument.Parse(
+        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>"""));
+
+    /// <summary>The id of the back arrow of the dialog with <paramref name="dialogId"/>.</summary>
+    internal static string BackButtonId(int dialogId) => "dialog-back-" + dialogId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>The arrow back, drawn as the close button is, a square of <paramref name="size"/> filled only while hovered or
+    /// held, the arrow lighting with it; whether it was pressed.</summary>
+    private static bool BackButton(Ui ui, string id, string name, float size)
+    {
+        var theme = ui.Theme;
+        var state = ui.CloseButtonBehavior(ui.GetId(id));
+        ui.Semantics(state.Id, SemanticRole.Button, name);
+        ui.Tooltip(state.Id, name);
+        using (ui.Box(state.Id, new Box
+        {
+            Width = size,
+            Height = size,
+            AlignX = Align.Center,
+            AlignY = Align.Center,
+            Radius = theme.CornerRadius,
+            Background = theme.ControlFill(state.Down, state.Hovered),
+        }))
+        {
+            ui.Glyph(BackArrow, CloseGlyphColor(theme, state.Hovered || state.FocusVisible, hideIdle: false), theme.IconSize,
+                new Box { Width = Sizing.Fit(theme.IconSize), Height = theme.IconSize });
+            if (state.FocusVisible) FocusRing(ui, theme.CornerRadius);
+        }
+        return state.Activated;
+    }
+
+    /// <summary>The dialog's title, led by an arrow back named <paramref name="back"/> where one is given, and its close
+    /// button, over a separator. Returns whether the close button was clicked; <paramref name="backPressed"/>, whether the
+    /// arrow was.</summary>
+    private static bool DialogHeader(Ui ui, int dialogId, string title, bool closeButton, string? back, out bool backPressed)
     {
         var theme = ui.Theme;
         var closeSize = theme.IconButtonSize;
         var clicked = false;
-        using (ui.Row(new Box { Height = closeButton ? closeSize : Sizing.Fit(), Gap = theme.Gap }))
+        backPressed = false;
+        // With the arrow, the title stands in the middle of the row beside it, a little nearer it than the gap a row keeps.
+        var row = back == null
+            ? new Box { Height = closeButton ? closeSize : Sizing.Fit(), Gap = theme.Gap }
+            : new Box { Height = closeSize, Gap = theme.Gap / 2f, AlignY = Align.Center };
+        using (ui.Row(row))
         {
+            if (back != null)
+                backPressed = BackButton(ui, BackButtonId(dialogId), back, closeSize);
             ui.Text(title, size: theme.FontSizeTitle, bold: true, overflow: TextOverflow.Ellipsis);
             ui.Leaf(new Box { Width = Sizing.Grow(), Height = 0f });
             if (closeButton && ui.CloseButton(CloseButtonId(dialogId), closeSize))

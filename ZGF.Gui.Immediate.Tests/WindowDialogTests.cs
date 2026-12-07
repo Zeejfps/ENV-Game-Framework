@@ -12,6 +12,10 @@ public sealed class WindowDialogTests
     private int _underClicks;
     private int _okClicks;
 
+    /// <summary>The name of the dialog's back arrow, while it has one, and how often it was pressed.</summary>
+    private string? _back;
+    private int _backs;
+
     /// <summary>The smallest size the dialog asks for; null leaves it to the default.</summary>
     private (float Width, float Height)? _smallest;
 
@@ -30,6 +34,13 @@ public sealed class WindowDialogTests
 
     private Ui.Scope OpenDialog(Ui ui)
     {
+        if (_back != null)
+        {
+            var scope = ui.WindowDialog("export", "Export", ref _open, 300f, 200f, ref _bounds, _back, out var back);
+            if (back)
+                _backs++;
+            return scope;
+        }
         if (_smallest == null)
             return ui.WindowDialog("export", "Export", ref _open, 300f, 200f, ref _bounds);
         var smallest = _smallest.Value;
@@ -68,6 +79,30 @@ public sealed class WindowDialogTests
         frames.ClickOn(ui => UiWidgets.CloseButtonId(ui.GetId("export")));
 
         Assert.False(_open);
+    }
+
+    [Fact]
+    public void A_back_arrow_leads_the_title_and_says_it_was_pressed_leaving_the_dialog_open()
+    {
+        _back = "Back";
+        var frames = Opened(_host);
+        var arrow = frames.RectOf(ui => ui.GetId(UiWidgets.BackButtonId(ui.GetId("export"))));
+        var window = _host.Windows[frames.Frame(WindowId)];
+
+        frames.ClickOn(ui => ui.GetId(UiWidgets.BackButtonId(ui.GetId("export"))));
+
+        // First in the header row, inside the dialog's padding.
+        Assert.True(arrow.X < window.X + 40f, $"the arrow stands at {arrow.X}, the window at {window.X}");
+        Assert.Equal(1, _backs);
+        Assert.True(_open);
+    }
+
+    [Fact]
+    public void Without_a_back_arrow_there_is_none()
+    {
+        var frames = Opened(_host);
+
+        Assert.False(frames.Frame(ui => ui.TryGetRect(ui.GetId(UiWidgets.BackButtonId(ui.GetId("export"))), out _)));
     }
 
     private static UiFrames Drag(UiFrames frames, float x, float y, float dx, float dy)
