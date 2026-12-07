@@ -100,6 +100,7 @@ public sealed class PageTypingTests
         public event Action<string>? MessageReceived { add { } remove { } }
         public event Action<string>? TitleChanged { add { } remove { } }
         public event Action<string>? UrlChanged { add { } remove { } }
+        public event Action<string>? WindowRequested { add { } remove { } }
         public event Action<WebCursor>? CursorChanged { add { } remove { } }
         public event Action<WebEditableFocus>? EditableFocusChanged { add { } remove { } }
 

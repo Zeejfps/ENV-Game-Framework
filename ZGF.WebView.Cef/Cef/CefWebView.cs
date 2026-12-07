@@ -57,6 +57,7 @@ internal sealed class CefWebView : IWebView
     public event Action<string>? MessageReceived;
     public event Action<string>? TitleChanged;
     public event Action<string>? UrlChanged;
+    public event Action<string>? WindowRequested;
     public event Action<WebCursor>? CursorChanged;
     public event Action<WebEditableFocus>? EditableFocusChanged;
 
@@ -347,6 +348,7 @@ internal sealed class CefWebView : IWebView
 
     internal void RaiseTitle(string title) => TitleChanged?.Invoke(title);
     internal void RaiseUrl(string url) => UrlChanged?.Invoke(url);
+    internal void RaiseWindow(string url) => WindowRequested?.Invoke(url);
     internal void RaiseMessage(string json) => MessageReceived?.Invoke(json);
     internal void RaiseCursor(CefCursorType type) => CursorChanged?.Invoke(MapCursor(type));
 

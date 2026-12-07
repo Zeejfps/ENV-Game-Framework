@@ -40,6 +40,12 @@ public interface IWebView : IDisposable
     event Action<string>? TitleChanged;
     event Action<string>? UrlChanged;
 
+    /// <summary>Raised (on the UI thread) with the address a page asks to open in a window of its own (<c>window.open</c>,
+    /// a link with a <c>target</c>), from any of its frames, on a click or key the user gave it. The view opens no window
+    /// of its own, so where it goes is the host's to choose, as the system's browser, or nowhere; one asked for without
+    /// the user's gesture is dropped, as a browser's popup blocker drops it.</summary>
+    event Action<string>? WindowRequested;
+
     /// <summary>Raised (on the UI thread) when the page requests a different mouse cursor.</summary>
     event Action<WebCursor>? CursorChanged;
 

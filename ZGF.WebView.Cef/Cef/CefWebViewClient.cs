@@ -167,14 +167,20 @@ internal sealed class CefWebViewClient : CefClient
 
         protected override void OnBeforeClose(CefBrowser browser) => owner.OnBrowserClosed();
 
-        // window.open / target=_blank: cancel the native popup; the app decides what to do (plan
-        // decision 9). No new browser windows are spawned by default.
+        // window.open / target=_blank: cancel the native popup and hand the address to the app, which decides what to do
+        // (plan decision 9; IWebView.WindowRequested). No new browser windows are spawned. One the user did not ask for is
+        // dropped, as a popup blocker drops it.
         // CEF 150: signature gained a popupId before targetUrl.
         protected override bool OnBeforePopup(
             CefBrowser browser, CefFrame frame, int popupId, string targetUrl, string targetFrameName,
             CefWindowOpenDisposition targetDisposition, bool userGesture, CefPopupFeatures popupFeatures,
             CefWindowInfo windowInfo, ref CefClient client, CefBrowserSettings settings,
-            ref CefDictionaryValue extraInfo, ref bool noJavascriptAccess) => true;
+            ref CefDictionaryValue extraInfo, ref bool noJavascriptAccess)
+        {
+            if (userGesture && !string.IsNullOrEmpty(targetUrl))
+                owner.RaiseWindow(targetUrl);
+            return true;
+        }
     }
 
     private sealed class DisplayHandler(CefWebView owner) : CefDisplayHandler
