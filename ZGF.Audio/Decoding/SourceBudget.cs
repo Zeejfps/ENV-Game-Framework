@@ -47,10 +47,11 @@ internal sealed class SourceBudget(long most)
         _held -= count * size;
     }
 
-    /// <summary>A new array of <paramref name="count"/> values, taken first.</summary>
+    /// <summary>A new array of <paramref name="count"/> values (structs, references inside them counted at their
+    /// size), taken first.</summary>
     /// <exception cref="AudioLimitException">It would pass the budget.</exception>
     public T[] Array<T>(long count)
-        where T : unmanaged
+        where T : struct
     {
         TakeArray(count, Unsafe.SizeOf<T>());
         return new T[count];
@@ -69,7 +70,7 @@ internal sealed class SourceBudget(long most)
     /// given back after copying, so both are held at once.</summary>
     /// <exception cref="AudioLimitException">It would pass the budget.</exception>
     public T[] Grow<T>(T[] array)
-        where T : unmanaged
+        where T : struct
     {
         var bigger = Array<T>(Math.Max(16, (long)array.Length * 2));
         array.CopyTo(bigger, 0);
@@ -79,7 +80,7 @@ internal sealed class SourceBudget(long most)
 
     /// <summary>Gives back an array made by <see cref="Array{T}"/> that is no longer held.</summary>
     public void Free<T>(T[] array)
-        where T : unmanaged
+        where T : struct
     {
         _held -= ArrayBytes(array.Length, Unsafe.SizeOf<T>());
     }
