@@ -10,6 +10,7 @@ public sealed class WebViewTests
     private WebPage? _page;
     private bool _showPage = true;
     private WebViewSetup _setup = new();
+    private float _scale = 1f;
 
     public WebViewTests() => _frames = new UiFrames(new DefaultUiState(), width: 400f, height: 300f, body: Body);
 
@@ -18,7 +19,7 @@ public sealed class WebViewTests
         using var screen = ui.Screen();
         _page ??= WebPage.Open(ui, _web, "https://example.com/", _setup);
         if (_showPage)
-            ui.WebView("page", _page, new Box { Width = Sizing.Fixed(200f), Height = Sizing.Fixed(100f) });
+            ui.WebView("page", _page, new Box { Width = Sizing.Fixed(200f), Height = Sizing.Fixed(100f) }, _scale);
         ui.Button("Elsewhere", id: "elsewhere");
     }
 
@@ -43,6 +44,55 @@ public sealed class WebViewTests
         _frames.Frame(2);
 
         Assert.Contains("resize 400x200@2", View.Events);
+    }
+
+    [Fact]
+    public void A_scaled_page_lays_out_at_the_elements_size_over_the_scale_in_the_elements_own_pixels()
+    {
+        _scale = 0.5f;
+        _frames.Canvas.DpiScale = 2f;
+        _frames.Frame(2);
+
+        // 400x200 device pixels, each CSS pixel taking one: a page 400 by 200 CSS pixels in a 200 by 100 element.
+        Assert.Contains("resize 400x200@1", View.Events);
+    }
+
+    [Fact]
+    public void A_scale_changing_sizes_the_view_again()
+    {
+        _frames.Frame(2);
+        _scale = 0.5f;
+        _frames.Frame(2);
+
+        Assert.Equal(["resize 200x100@1", "resize 200x100@0.5"], View.Events.Where(e => e.StartsWith("resize", StringComparison.Ordinal)).ToArray());
+    }
+
+    [Fact]
+    public void A_click_on_a_scaled_page_reaches_it_where_it_shows()
+    {
+        _scale = 0.5f;
+        _frames.Frame();
+        ClickPage(10f, 20f);
+
+        Assert.Equal(["move 20,40", "focus True", "down Left 1", "up Left"], View.Events.Where(IsPointerOrFocus).ToArray());
+    }
+
+    [Fact]
+    public void A_popup_over_a_scaled_page_is_drawn_and_pressed_where_it_shows()
+    {
+        _scale = 0.5f;
+        _frames.Frame();
+        _web.Sink!.OnPixels(200, 100, new byte[200 * 100 * 4]);
+        // The page is 400 by 200 CSS pixels: its popup is moved inside that, then shown at half its size.
+        _web.Sink.OnPopup(WebPopup.Inside(new WebRect(350f, 170f, 80f, 60f), 400f, 200f));
+        _web.Sink.OnPopupPixels(80, 60, new byte[80 * 60 * 4]);
+        _frames.Frame();
+
+        var drawn = _frames.ToUi(_frames.Canvas.Images[1].Inputs.Position);
+        Assert.Equal(new UiRect(Page.X + 160f, Page.Y + 70f, 40f, 30f), drawn);
+
+        ClickPage(165f, 75f);
+        Assert.Contains("move 360,180", View.Events);
     }
 
     [Fact]

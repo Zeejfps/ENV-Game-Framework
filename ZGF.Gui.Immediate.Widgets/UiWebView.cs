@@ -17,6 +17,7 @@ public sealed class WebPage : IDisposable
     private int _widthPx;
     private int _heightPx;
     private float _pixelScale;
+    private float _scale = 1f;
     private bool _focused;
     private bool _pointerInside;
     private PointF _pointer = new(float.NaN, float.NaN);
@@ -116,6 +117,9 @@ public sealed class WebPage : IDisposable
 
     internal MouseCursor Cursor { get; private set; } = MouseCursor.Default;
 
+    /// <summary>How many of the UI's units a CSS pixel of the page takes, as it was last shown.</summary>
+    internal float Scale => _scale;
+
     public static WebPage Open(Ui ui, IWebViewFactory factory, string url, WebViewSetup? setup = null)
     {
         var page = new WebPage(ui, factory, setup ?? new WebViewSetup());
@@ -133,15 +137,20 @@ public sealed class WebPage : IDisposable
         _ui.RemoveImage(PopupImageId);
     }
 
-    internal void Fit(UiRect rect, float pixelScale)
+    /// <summary>Sizes the view to <paramref name="rect"/> in device pixels, its page laid out at the rect's size divided by
+    /// <paramref name="scale"/>, in CSS pixels: the device pixels a CSS pixel takes are the UI's times the scale.</summary>
+    internal void Fit(UiRect rect, float pixelScale, float scale)
     {
         var widthPx = Math.Max(1, (int)MathF.Round(rect.Width * pixelScale));
         var heightPx = Math.Max(1, (int)MathF.Round(rect.Height * pixelScale));
-        if (widthPx == _widthPx && heightPx == _heightPx && pixelScale == _pixelScale)
+        if (widthPx == _widthPx && heightPx == _heightPx && pixelScale == _pixelScale && scale == _scale)
             return;
-        (_widthPx, _heightPx, _pixelScale) = (widthPx, heightPx, pixelScale);
-        View.Resize(widthPx, heightPx, pixelScale);
+        (_widthPx, _heightPx, _pixelScale, _scale) = (widthPx, heightPx, pixelScale, scale);
+        View.Resize(widthPx, heightPx, pixelScale * scale);
     }
+
+    /// <summary>A point in the element, in the UI's units, as the page's CSS pixels.</summary>
+    private PointF ToPage(float x, float y) => new(x / _scale, y / _scale);
 
     internal void Focus(bool focused)
     {
@@ -169,11 +178,12 @@ public sealed class WebPage : IDisposable
         }
         _pointerInside = true;
         ui.SetCursor(Cursor);
-        var at = new PointF(input.Pointer.X - rect.X, input.Pointer.Y - rect.Y);
+        var at = ToPage(input.Pointer.X - rect.X, input.Pointer.Y - rect.Y);
         // A popup drawn moved back inside the view is pressed where the page placed it.
         var popup = Popup;
         if (popup != null)
         {
+            // The popup's places are the page's, in CSS pixels, as the point now is.
             var (x, y) = popup.Value.ToPage(at.X, at.Y);
             at = new PointF(x, y);
         }
@@ -345,9 +355,14 @@ public static partial class UiWidgets
     /// <summary>Shows <paramref name="page"/> in an element laid out by <paramref name="box"/>, sized to it
     /// in device pixels, drawn like any other picture so it clips, fades and transforms with what holds
     /// it. A press in it gives it focus, which takes text, so app shortcuts should check
-    /// <see cref="Ui.WantsTextInput"/>; while it has focus it gets the keys and text, Tab included.</summary>
-    public static void WebView(this Ui ui, string id, WebPage page, Box box = default)
+    /// <see cref="Ui.WantsTextInput"/>; while it has focus it gets the keys and text, Tab included.
+    /// <paramref name="scale"/> is how many of the UI's units each CSS pixel of the page takes: the page lays out at the
+    /// element's size divided by it and is painted at the element's own pixels, so it stays sharp, and the pointer
+    /// reaches it where it shows; a page laid out at a phone's size fits a smaller element at less than 1.</summary>
+    public static void WebView(this Ui ui, string id, WebPage page, Box box = default, float scale = 1f)
     {
+        if (!(scale > 0f) || float.IsInfinity(scale))
+            throw new ArgumentOutOfRangeException(nameof(scale), scale, "A page's scale is a positive number.");
         var i = ui.Interact(id);
         var input = ui.Input;
         if (i.Pressed || (i.Hovered && (input.WasPressed(PointerButton.Right) || input.WasPressed(PointerButton.Middle))))
@@ -356,7 +371,7 @@ public static partial class UiWidgets
         page.Focus(focused);
         if (ui.TryGetRect(i.Id, out var rect))
         {
-            page.Fit(rect, ui.PixelScale);
+            page.Fit(rect, ui.PixelScale, scale);
             page.Point(ui, rect, i);
         }
         if (focused)
@@ -380,7 +395,9 @@ public static partial class UiWidgets
         if (popup != null)
         {
             var shown = popup.Value.Shown;
-            painter.Image(new UiRect(painter.Rect.X + shown.X, painter.Rect.Y + shown.Y, shown.Width, shown.Height), page.PopupImageId);
+            var scale = page.Scale;
+            painter.Image(new UiRect(painter.Rect.X + shown.X * scale, painter.Rect.Y + shown.Y * scale, shown.Width * scale, shown.Height * scale),
+                page.PopupImageId);
         }
     }
 }
