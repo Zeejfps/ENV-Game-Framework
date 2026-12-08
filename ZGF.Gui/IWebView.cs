@@ -24,6 +24,15 @@ public interface IWebView : IDisposable
     /// and its media go on playing. Kept across navigations; a view starts unmuted.</summary>
     void SetAudioMuted(bool muted);
 
+    // --- Device -----------------------------------------------------------------
+    /// <summary>Tells the view's pages, in every frame (another origin's included), that they run on
+    /// <paramref name="device"/> rather than the desktop they do: its user agent and client hints, its screen and the way
+    /// it is held, and touch rather than a mouse (the pointer's presses reach them as touches); null, the desktop again.
+    /// The view keeps its own size: the screen is only what the pages read. Kept across navigations; a view starts as the desktop. What a page read as it started (its user
+    /// agent, whether it has touch) changes for it only once it loads again; a new screen size or orientation reaches it
+    /// at once, as a turn of a phone does.</summary>
+    void Emulate(WebDeviceEmulation? device);
+
     // --- Scripting / JS<->C# bridge ------------------------------------------
     /// <summary>Runs <paramref name="js"/> in the page's top frame (fire-and-forget).</summary>
     void ExecuteScript(string js);
@@ -67,6 +76,31 @@ public interface IWebView : IDisposable
     void SendMouseWheel(float x, float y, float deltaX, float deltaY, WebInputModifiers modifiers);
     void SendKey(WebKeyEventKind kind, int windowsKeyCode, int nativeKeyCode, char character, WebInputModifiers modifiers, bool isSystemKey);
     void SetFocus(bool focused);
+}
+
+/// <summary>A device a web view's pages are told they run on (<see cref="IWebView.Emulate"/>): an Android phone or tablet
+/// whose screen is <see cref="ScreenWidth"/> by <see cref="ScreenHeight"/> CSS pixels, held upright while it is taller
+/// than wide, on its side while wider.</summary>
+public sealed record WebDeviceEmulation
+{
+    public required WebDeviceKind Kind { get; init; }
+    public required int ScreenWidth { get; init; }
+    public required int ScreenHeight { get; init; }
+
+    /// <summary>Whether the device is held on its side.</summary>
+    public bool IsLandscape => ScreenWidth > ScreenHeight;
+}
+
+/// <summary>The kinds of device a web view can pass for. Each is Android running the view's own engine, so its user agent
+/// names the engine it is.</summary>
+public enum WebDeviceKind
+{
+    /// <summary>A phone: its user agent says <c>Mobile</c>, and so do its client hints.</summary>
+    AndroidPhone,
+
+    /// <summary>A tablet: touch and a phone's layout of the page, but no <c>Mobile</c> in its user agent, as Android's
+    /// tablets say.</summary>
+    AndroidTablet,
 }
 
 /// <summary>Creates <see cref="IWebView"/> instances. Registered on the <see cref="Context"/> by the

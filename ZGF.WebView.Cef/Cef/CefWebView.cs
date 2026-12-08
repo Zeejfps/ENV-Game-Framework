@@ -29,6 +29,11 @@ internal sealed class CefWebView : IWebView
     private bool _created;
     private bool _disposed;
 
+    /// <summary>The device the pages are told of, through DevTools; made the first time one is asked for, with the
+    /// observer that hears the frames it attaches.</summary>
+    private DevToolsDeviceEmulation? _emulation;
+    private CefRegistration? _devTools;
+
     private byte[] _pixels = [];
     private byte[] _popupPixels = [];
     private WebRect? _popupPlaced;
@@ -129,6 +134,8 @@ internal sealed class CefWebView : IWebView
 
     internal void OnBrowserClosed()
     {
+        _devTools?.Dispose();
+        _devTools = null;
         _browser = null;
         _browserHost = null;
         _host.BrowserClosed();
@@ -194,7 +201,11 @@ internal sealed class CefWebView : IWebView
     internal bool GetScreenInfo(CefScreenInfo info)
     {
         info.DeviceScaleFactor = _dpi;
-        info.Rectangle = new CefRectangle(0, 0, Math.Max(1, _logicalWidth), Math.Max(1, _logicalHeight));
+        // A device emulated is the screen the pages read (screen.width, its orientation); else the view is its own screen.
+        var device = _emulation?.Device;
+        info.Rectangle = device != null
+            ? new CefRectangle(0, 0, device.ScreenWidth, device.ScreenHeight)
+            : new CefRectangle(0, 0, Math.Max(1, _logicalWidth), Math.Max(1, _logicalHeight));
         info.AvailableRectangle = info.Rectangle;
         return true;
     }
@@ -349,7 +360,11 @@ internal sealed class CefWebView : IWebView
     internal void RaiseTitle(string title) => TitleChanged?.Invoke(title);
     internal void RaiseUrl(string url) => UrlChanged?.Invoke(url);
     internal void RaiseWindow(string url) => WindowRequested?.Invoke(url);
-    internal void RaiseMessage(string json) => MessageReceived?.Invoke(json);
+    internal void RaiseMessage(string json)
+    {
+        CefLog.Write("page said: " + (json.Length > 300 ? json[..300] + "…" : json));
+        MessageReceived?.Invoke(json);
+    }
     internal void RaiseCursor(CefCursorType type) => CursorChanged?.Invoke(MapCursor(type));
 
     // --- IWebView: surface -----------------------------------------------------
@@ -398,6 +413,70 @@ internal sealed class CefWebView : IWebView
     // --- IWebView: audio -------------------------------------------------------
 
     public void SetAudioMuted(bool muted) => RunOrDefer(b => b.GetHost().SetAudioMuted(muted));
+
+    // --- IWebView: device ------------------------------------------------------
+
+    public void Emulate(WebDeviceEmulation? device)
+    {
+        if (_emulation == null && device == null)
+            return;
+        RunOrDefer(b =>
+        {
+            var host = b.GetHost();
+            if (_emulation == null)
+            {
+                _emulation = new DevToolsDeviceEmulation(CefRuntime.ChromeVersion);
+                _devTools = host.AddDevToolsMessageObserver(new DevToolsObserver(this));
+            }
+            var before = _emulation.Device;
+            Send(host, _emulation.Set(device));
+            if (before?.ScreenWidth != device?.ScreenWidth || before?.ScreenHeight != device?.ScreenHeight)
+                host.NotifyScreenInfoChanged();
+        });
+    }
+
+    /// <summary>A DevTools message the browser sent, on the UI thread: a frame attached gets the device before it runs.</summary>
+    private void HeardDevTools(CefBrowser browser, ReadOnlySpan<byte> message)
+    {
+        if (_disposed || _emulation == null)
+            return;
+        if (CefLog.Enabled)
+        {
+            var heard = Encoding.UTF8.GetString(message);
+            CefLog.Write("DevTools heard: " + (heard.Length > 600 ? heard[..600] + "…" : heard));
+        }
+        Send(browser.GetHost(), _emulation.Heard(message));
+    }
+
+    private static unsafe void Send(CefBrowserHost host, IReadOnlyList<byte[]> messages)
+    {
+        foreach (var message in messages)
+        {
+            if (CefLog.Enabled)
+                CefLog.Write("DevTools sent: " + Encoding.UTF8.GetString(message));
+            fixed (byte* bytes = message)
+            {
+                if (!host.SendDevToolsMessage((IntPtr)bytes, message.Length))
+                    CefLog.Error("a DevTools message for the device emulated was refused");
+            }
+        }
+    }
+
+    /// <summary>Hears the browser's DevTools messages for <see cref="HeardDevTools"/>, which reads them before they are
+    /// passed on; results and events are otherwise of no interest.</summary>
+    private sealed class DevToolsObserver(CefWebView view) : CefDevToolsMessageObserver
+    {
+        protected override unsafe bool OnDevToolsMessage(CefBrowser browser, IntPtr message, int messageSize)
+        {
+            view.HeardDevTools(browser, new ReadOnlySpan<byte>((void*)message, messageSize));
+            return true;
+        }
+
+        protected override void OnDevToolsMethodResult(CefBrowser browser, int messageId, bool success, IntPtr result, int resultSize) { }
+        protected override void OnDevToolsEvent(CefBrowser browser, string method, IntPtr parameters, int parametersSize) { }
+        protected override void OnDevToolsAgentAttached(CefBrowser browser) { }
+        protected override void OnDevToolsAgentDetached(CefBrowser browser) { }
+    }
 
     // --- IWebView: input -------------------------------------------------------
 

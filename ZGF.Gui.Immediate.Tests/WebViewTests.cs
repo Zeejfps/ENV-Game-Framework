@@ -411,6 +411,7 @@ public sealed class WebViewTests
         public void GoBack() { }
         public void GoForward() { }
         public void Reload() { }
+        public void Emulate(WebDeviceEmulation? device) => Events.Add($"emulate {device?.Kind}");
         public void SetAudioMuted(bool muted) => Events.Add($"muted {muted}");
         public void ExecuteScript(string js) { }
         public void PostMessage(string json) { }

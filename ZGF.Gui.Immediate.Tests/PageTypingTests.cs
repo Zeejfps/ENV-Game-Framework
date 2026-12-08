@@ -109,6 +109,7 @@ public sealed class PageTypingTests
         public void GoBack() { }
         public void GoForward() { }
         public void Reload() { }
+        public void Emulate(WebDeviceEmulation? device) { }
         public void SetAudioMuted(bool muted) { }
         public void ExecuteScript(string js) { }
         public void PostMessage(string json) { }
