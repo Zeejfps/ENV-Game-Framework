@@ -252,17 +252,26 @@ callbacks `UnmanagedCallersOnly`. Every callback gets the engine's context throu
 `GCHandle` the engine holds until the callback can no longer run) and catches everything: an exception escaping into
 native code would end the process, so one becomes `Failed(why)` and silence.
 
-- **Windows 10 or later, WASAPI shared mode, event driven.** On our output thread, `CoInitializeEx` (MTA), paired with
-  `CoUninitialize` as it ends; `IMMDeviceEnumerator` → default render endpoint → `IAudioClient::Initialize` (shared,
+- **Windows 10 or later, WASAPI shared mode, event driven** (`Output/Wasapi/`). Everything WASAPI makes is made, used
+  and released on the output's own thread (`zgf-audio-wasapi`): `CoInitializeEx` (MTA), MMCSS "Pro Audio";
+  `IMMDeviceEnumerator`, the listener registered before the default is read, so a change from then on is seen; the
+  default render endpoint (`eConsole`; none is `NoDevice`) and its friendly name → `IAudioClient::Initialize` (shared,
   `EVENTCALLBACK | AUTOCONVERTPCM | SRC_DEFAULT_QUALITY`, both durations 0, our format: float stereo at the mix
-  format's rate, which Windows maps to the device's channels and mask) → `GetBufferSize`, `SetEventHandle`,
-  `IAudioRenderClient`; prefill the buffer with silence, `Start`; then each event: `GetCurrentPadding`, render buffer
-  size less padding. `AUDCLNT_E_DEVICE_INVALIDATED` from any call signals the control thread.
-  **`IMMNotificationClient`** is a COM object we build: native memory holding a vtable of `UnmanagedCallersOnly`
-  functions, `QueryInterface` answering `IUnknown` and `IMMNotificationClient` only, an `Interlocked` reference count,
-  freed when it reaches zero, and held by the engine from `RegisterEndpointNotificationCallback` until after
-  `UnregisterEndpointNotificationCallback` returns (registration doesn't hold it). Its callbacks only signal the control
-  thread on a default render device change, and return at once.
+  format's rate, 48 kHz where that is past 8 to 192 kHz, which Windows maps to the device's channels and mask) →
+  `GetBufferSize`, `SetEventHandle`, `IAudioRenderClient`, `IAudioClock` and its frequency. The control thread waits
+  5 s for that answer and again for the start, never calling WASAPI itself; an open that doesn't answer in time is
+  abandoned and releases what it made when it does. Starting fills the buffer with silence, then `Start`; each event:
+  `GetCurrentPadding`, the clock's position, render buffer size less padding. What is heard is the clock's position
+  (scaled from its frequency) less the silence it began with; `Latency` is the buffer and `GetStreamLatency`. Any call
+  failing while it plays (`AUDCLNT_E_DEVICE_INVALIDATED` when the device is removed, disabled or its format changed),
+  or no event for 2 s, makes it lost, and the control thread reopens. Closing sets a stop event the loop also waits
+  on; the thread then stops the stream, unregisters, releases and calls `CoUninitialize` itself, watched for 2 s.
+  **`IMMNotificationClient`** is a COM object we build (`EndpointListener`): native memory holding a vtable of
+  `UnmanagedCallersOnly` functions, `QueryInterface` answering `IUnknown` and `IMMNotificationClient` only, an
+  `Interlocked` reference count, freed when it reaches zero, and held by the output from
+  `RegisterEndpointNotificationCallback` until after `UnregisterEndpointNotificationCallback` returns (registration
+  doesn't hold it). Its callbacks only mark the output lost on a new default for `eRender`/`eConsole`, writing to an int
+  of native memory never freed, and return at once.
 - **macOS, Core Audio's default output unit** (`kAudioUnitSubType_DefaultOutput`, which follows the system's default;
   `Output/CoreAudio/`). On the control thread: the unit's current device, its nominal rate (8 to 192 kHz, else 48 kHz),
   its latency in frames (the device's latency, safety offset and buffer, and its first output stream's latency) and
@@ -322,7 +331,8 @@ counted is kept apart, and named for what it shows, not more:
 - **Starvation**: a voice's ring dry when rendered (the worker behind). Certain.
 - **Confirmed discontinuities**: ALSA's `-EPIPE`; Core Audio's processor overload notification
   (`kAudioDeviceProcessorOverload`).
-- **Risks seen**, never taken as proof: WASAPI's padding at 0 when we wake (empty then, not necessarily heard); a jump
+- **Risks seen**, never taken as proof: WASAPI's padding at 0 when we wake (empty then, not necessarily heard; not
+  counted yet, as no counter says it); a jump
   in Core Audio's sample times (which may be a restart); **clock anomalies**: WASAPI's `IAudioClock` position unmoved
   across three wakes in a row while QPC moved three periods or more, not counted in a stream's first 100 ms (the API
   allows equal readings and a start at zero, and a clock that moves proves nothing either).
@@ -460,7 +470,7 @@ Each step ships its tests and docs.
    Play/Stop, seek and time on macOS, with opens cancelled on switching assets (a stale open never plays) and the voice
    stopped as the page, the pane or the game closes (the assets plan's step 5). Elsewhere the page says sound can't
    play here yet.
-4. **Windows and Linux outputs.**
+4. **Linux outputs.**
 5. **`Mp3Sharp`.** New repo, submodule; decoder, index, gapless, seek, fixtures, fuzzer, benchmarks.
 6. **`VorbisSharp`.** The same.
 7. **Later**: file sources, `AudioClip`, 64 voices measured, a limiter, buses; each with the use that needs it.

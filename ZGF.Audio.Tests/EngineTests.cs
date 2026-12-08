@@ -347,7 +347,7 @@ public class ThreadedEngineTests
         }
         else
         {
-            Assert.True(OperatingSystem.IsMacOS());
+            Assert.True(OperatingSystem.IsMacOS() || OperatingSystem.IsWindows());
             Assert.IsType<VoiceState.Ended>(engine.State(voice));
         }
     }
