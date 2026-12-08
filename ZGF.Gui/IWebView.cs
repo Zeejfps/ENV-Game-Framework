@@ -66,7 +66,8 @@ public interface IWebView : IDisposable
 
     // --- Off-screen surface (UI thread only) ----------------------------------
     /// <summary>Sizes the off-screen browser to <paramref name="widthPx"/> × <paramref name="heightPx"/>
-    /// device pixels rendered at <paramref name="dpiScale"/>. No-op if unchanged.</summary>
+    /// device pixels rendered at <paramref name="dpiScale"/>, which its pages read as their <c>devicePixelRatio</c>, a new
+    /// one taking effect at once. No-op if unchanged.</summary>
     void Resize(int widthPx, int heightPx, float dpiScale);
 
     // --- Input forwarding (widget-local logical points) -----------------------

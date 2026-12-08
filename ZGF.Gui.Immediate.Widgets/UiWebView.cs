@@ -16,7 +16,9 @@ public sealed class WebPage : IDisposable
     private readonly HashSet<KeyboardKey> _heldKeys = new();
     private int _widthPx;
     private int _heightPx;
-    private float _pixelScale;
+    /// <summary>The device pixels a CSS pixel of the page takes, as it renders, and the UI's units one takes, as it is
+    /// shown.</summary>
+    private float _ratio;
     private float _scale = 1f;
     private bool _focused;
     private bool _pointerInside;
@@ -137,16 +139,18 @@ public sealed class WebPage : IDisposable
         _ui.RemoveImage(PopupImageId);
     }
 
-    /// <summary>Sizes the view to <paramref name="rect"/> in device pixels, its page laid out at the rect's size divided by
-    /// <paramref name="scale"/>, in CSS pixels: the device pixels a CSS pixel takes are the UI's times the scale.</summary>
-    internal void Fit(UiRect rect, float pixelScale, float scale)
+    /// <summary>Lays the page out at <paramref name="rect"/>'s size divided by <paramref name="scale"/>, in CSS pixels,
+    /// rendering each at <paramref name="ratio"/> device pixels, or at what it takes on screen (the UI's
+    /// <paramref name="pixelScale"/> times the scale) when none is given.</summary>
+    internal void Fit(UiRect rect, float pixelScale, float scale, float? ratio)
     {
-        var widthPx = Math.Max(1, (int)MathF.Round(rect.Width * pixelScale));
-        var heightPx = Math.Max(1, (int)MathF.Round(rect.Height * pixelScale));
-        if (widthPx == _widthPx && heightPx == _heightPx && pixelScale == _pixelScale && scale == _scale)
+        var rendered = ratio ?? pixelScale * scale;
+        var widthPx = Math.Max(1, (int)MathF.Round(rect.Width / scale * rendered));
+        var heightPx = Math.Max(1, (int)MathF.Round(rect.Height / scale * rendered));
+        if (widthPx == _widthPx && heightPx == _heightPx && rendered == _ratio && scale == _scale)
             return;
-        (_widthPx, _heightPx, _pixelScale, _scale) = (widthPx, heightPx, pixelScale, scale);
-        View.Resize(widthPx, heightPx, pixelScale * scale);
+        (_widthPx, _heightPx, _ratio, _scale) = (widthPx, heightPx, rendered, scale);
+        View.Resize(widthPx, heightPx, rendered);
     }
 
     /// <summary>A point in the element, in the UI's units, as the page's CSS pixels.</summary>
@@ -270,13 +274,14 @@ public sealed class WebPage : IDisposable
     internal UiRect FrameRect(UiRect rect)
     {
         var size = Volatile.Read(ref _frameSizePx);
-        if (size == 0L || _pixelScale <= 0f)
+        if (size == 0L || _ratio <= 0f)
             return rect;
         var widthPx = (int)(size >> 32);
         var heightPx = (int)(size & 0xFFFFFFFF);
         if ((widthPx == _widthPx && heightPx == _heightPx) || widthPx > _widthPx || heightPx > _heightPx)
             return rect;
-        return new UiRect(rect.X, rect.Y, widthPx / _pixelScale, heightPx / _pixelScale);
+        var unitsPerPixel = _scale / _ratio;
+        return new UiRect(rect.X, rect.Y, widthPx * unitsPerPixel, heightPx * unitsPerPixel);
     }
 
     private static WebInputModifiers ModifiersOf(UiInput input)
@@ -357,12 +362,17 @@ public static partial class UiWidgets
     /// it. A press in it gives it focus, which takes text, so app shortcuts should check
     /// <see cref="Ui.WantsTextInput"/>; while it has focus it gets the keys and text, Tab included.
     /// <paramref name="scale"/> is how many of the UI's units each CSS pixel of the page takes: the page lays out at the
-    /// element's size divided by it and is painted at the element's own pixels, so it stays sharp, and the pointer
-    /// reaches it where it shows; a page laid out at a phone's size fits a smaller element at less than 1.</summary>
-    public static void WebView(this Ui ui, string id, WebPage page, Box box = default, float scale = 1f)
+    /// element's size divided by it, and the pointer reaches it where it shows; a page laid out at a phone's size fits a
+    /// smaller element at less than 1. <paramref name="pixelRatio"/> is the device pixels each CSS pixel renders at, the
+    /// page's <c>devicePixelRatio</c>, its frames drawn scaled to the element: by default what a CSS pixel takes on
+    /// screen, so the page is painted at the element's own pixels; a page shown small renders at a phone's ratio
+    /// with one.</summary>
+    public static void WebView(this Ui ui, string id, WebPage page, Box box = default, float scale = 1f, float? pixelRatio = null)
     {
         if (!(scale > 0f) || float.IsInfinity(scale))
             throw new ArgumentOutOfRangeException(nameof(scale), scale, "A page's scale is a positive number.");
+        if (pixelRatio != null && (!(pixelRatio.Value > 0f) || float.IsInfinity(pixelRatio.Value)))
+            throw new ArgumentOutOfRangeException(nameof(pixelRatio), pixelRatio, "A page's pixel ratio is a positive number.");
         var i = ui.Interact(id);
         var input = ui.Input;
         if (i.Pressed || (i.Hovered && (input.WasPressed(PointerButton.Right) || input.WasPressed(PointerButton.Middle))))
@@ -371,7 +381,7 @@ public static partial class UiWidgets
         page.Focus(focused);
         if (ui.TryGetRect(i.Id, out var rect))
         {
-            page.Fit(rect, ui.PixelScale, scale);
+            page.Fit(rect, ui.PixelScale, scale, pixelRatio);
             page.Point(ui, rect, i);
         }
         if (focused)

@@ -11,6 +11,7 @@ public sealed class WebViewTests
     private bool _showPage = true;
     private WebViewSetup _setup = new();
     private float _scale = 1f;
+    private float? _ratio;
 
     public WebViewTests() => _frames = new UiFrames(new DefaultUiState(), width: 400f, height: 300f, body: Body);
 
@@ -19,7 +20,7 @@ public sealed class WebViewTests
         using var screen = ui.Screen();
         _page ??= WebPage.Open(ui, _web, "https://example.com/", _setup);
         if (_showPage)
-            ui.WebView("page", _page, new Box { Width = Sizing.Fixed(200f), Height = Sizing.Fixed(100f) }, _scale);
+            ui.WebView("page", _page, new Box { Width = Sizing.Fixed(200f), Height = Sizing.Fixed(100f) }, _scale, _ratio);
         ui.Button("Elsewhere", id: "elsewhere");
     }
 
@@ -65,6 +66,47 @@ public sealed class WebViewTests
         _frames.Frame(2);
 
         Assert.Equal(["resize 200x100@1", "resize 200x100@0.5"], View.Events.Where(e => e.StartsWith("resize", StringComparison.Ordinal)).ToArray());
+    }
+
+    [Fact]
+    public void A_page_given_a_pixel_ratio_renders_at_it_whatever_size_it_shows_at()
+    {
+        _scale = 0.5f;
+        _ratio = 1.5f;
+        _frames.Canvas.DpiScale = 2f;
+        _frames.Frame(2);
+
+        // 400 by 200 CSS pixels, each rendered at one and a half: more pixels than the 200 by 100 element shows.
+        Assert.Contains("resize 600x300@1.5", View.Events);
+    }
+
+    [Fact]
+    public void A_frame_at_a_pixel_ratio_fills_the_element()
+    {
+        _scale = 0.5f;
+        _ratio = 1.5f;
+        _frames.Frame(2);
+        _web.Sink!.OnPixels(600, 300, new byte[600 * 300 * 4]);
+        _frames.Frame();
+
+        var image = Assert.Single(_frames.Canvas.Images);
+        Assert.Equal(Page.Width, image.Inputs.Position.Width);
+        Assert.Equal(Page.Height, image.Inputs.Position.Height);
+    }
+
+    [Fact]
+    public void A_frame_at_a_pixel_ratio_painted_before_a_resize_is_drawn_at_its_own_size()
+    {
+        _scale = 0.5f;
+        _ratio = 1.5f;
+        _frames.Frame(2);
+        // Half the CSS width the page now has, at the same ratio: half the element.
+        _web.Sink!.OnPixels(300, 300, new byte[300 * 300 * 4]);
+        _frames.Frame();
+
+        var drawn = _frames.ToUi(_frames.Canvas.Images.Single().Inputs.Position);
+        Assert.Equal(Page.Width / 2f, drawn.Width);
+        Assert.Equal(Page.Height, drawn.Height);
     }
 
     [Fact]

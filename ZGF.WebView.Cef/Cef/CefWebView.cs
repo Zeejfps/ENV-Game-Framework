@@ -371,9 +371,14 @@ internal sealed class CefWebView : IWebView
 
     public void Resize(int widthPx, int heightPx, float dpiScale)
     {
-        _dpi = dpiScale <= 0f ? 1f : dpiScale;
+        var dpi = dpiScale <= 0f ? 1f : dpiScale;
+        var rescaled = dpi != _dpi;
+        _dpi = dpi;
         _logicalWidth = Math.Max(1, (int)MathF.Round(widthPx / _dpi));
         _logicalHeight = Math.Max(1, (int)MathF.Round(heightPx / _dpi));
+        // The browser reads the scale only as the screen changes, not as the view is resized: a new one is a new screen.
+        if (rescaled)
+            _browserHost?.NotifyScreenInfoChanged();
         _browserHost?.WasResized();
         PlacePopup();
     }
