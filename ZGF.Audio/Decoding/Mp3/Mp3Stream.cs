@@ -113,7 +113,7 @@ internal sealed class Mp3Stream
             var kind = Mp3Header.TryRead(file[at..end], out var header);
             if (kind == HeaderKind.LayerThree && header.Continues(first))
             {
-                if (at + header.FrameBytes > end)
+                if ((long)at + header.FrameBytes > end)
                 {
                     truncated = true;
                     break;
@@ -202,7 +202,7 @@ internal sealed class Mp3Stream
                 continue;
             }
 
-            if (at + header.FrameBytes == end || FrameFollows(file, at, end, header))
+            if ((long)at + header.FrameBytes == end || FrameFollows(file, at, end, header))
             {
                 return at;
             }
@@ -214,8 +214,8 @@ internal sealed class Mp3Stream
     // Whether the frame at `at` is followed by a header that continues it.
     private static bool FrameFollows(ReadOnlySpan<byte> file, int at, int end, Mp3Header header)
     {
-        var next = at + header.FrameBytes;
-        return next < end && Mp3Header.TryRead(file[next..end], out var after) == HeaderKind.LayerThree &&
+        var next = (long)at + header.FrameBytes;
+        return next < end && Mp3Header.TryRead(file[(int)next..end], out var after) == HeaderKind.LayerThree &&
                after.Continues(header);
     }
 
