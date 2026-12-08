@@ -1,3 +1,5 @@
+using ZGF.Audio.Output;
+
 namespace ZGF.Audio.Tests;
 
 public class EngineTests
@@ -301,6 +303,20 @@ public class EngineTests
         public DateTimeOffset Now { get; set; } = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
         public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Fact]
+    public void CanPlay_IsFalseOnlyWhereThePlatformHasNoOutput_AndTheEngineWaitsForOne()
+    {
+        using var none = AudioEngine.Stepped(new AudioEngineOptions(), new NoOutputs("No audio output on this platform yet."));
+        using var runsOn = AudioEngine.Stepped(new AudioEngineOptions { WhenSilent = WhenSilent.RunOn }, new NoOutputs("none"));
+        using var toNone = AudioEngine.Stepped(new AudioEngineOptions(), new NullOutputs());
+        using var device = AudioEngine.Stepped(new AudioEngineOptions(), new ScriptedOutputs());
+
+        Assert.False(none.CanPlay);
+        Assert.True(runsOn.CanPlay);
+        Assert.True(toNone.CanPlay);
+        Assert.True(device.CanPlay);
     }
 }
 
