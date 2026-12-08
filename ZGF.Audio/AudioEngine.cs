@@ -68,6 +68,7 @@ public sealed class AudioEngine : IDisposable
         _worker = new DecodeWorker(_channels, _mixer.TakeDirty);
         var silent = options.WhenSilent == WhenSilent.RunOn ? new NullOutputs() : null;
         _control = new OutputControl(_mixer, outputs, silent, options.Time, options.IdleRelease, _outputReports, _counters);
+        CanPlay = outputs.Exists || silent != null;
         if (threaded)
         {
             _workerThread = new Thread(RunWorker) { IsBackground = true, Name = "zgf-audio-decode" };
@@ -79,6 +80,12 @@ public sealed class AudioEngine : IDisposable
 
     /// <summary>Opens sources for this engine, within its limits. Any thread may use it.</summary>
     public AudioOpener Opener { get; }
+
+    /// <summary>Whether a voice started can play at all: false where this platform has no audio output yet (and the
+    /// engine doesn't run on silently, <see cref="WhenSilent.RunOn"/>), so every voice would wait for a device that can't
+    /// come. True where there is an output, whether or not a device is found now (<see cref="Output"/> says), and where
+    /// the engine plays to none (<see cref="OutputChoice.None"/>). Fixed for the engine's life.</summary>
+    public bool CanPlay { get; }
 
     /// <summary>The output as of the last <see cref="Update"/>.</summary>
     public AudioOutputState Output { get; private set; } = new AudioOutputState.Idle();

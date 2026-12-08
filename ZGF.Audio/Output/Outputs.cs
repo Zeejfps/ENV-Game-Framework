@@ -22,6 +22,9 @@ internal abstract record OutputOpen
 internal interface IOutputs
 {
     OutputOpen Open(Renderer renderer);
+
+    /// <summary>Whether any device can ever be opened: false only where the platform has no output at all.</summary>
+    bool Exists => true;
 }
 
 /// <summary>One open device, rendering through the <see cref="Renderer"/> it was opened with.</summary>
@@ -59,6 +62,8 @@ internal interface IOutput
 internal sealed class NoOutputs(string why) : IOutputs
 {
     public OutputOpen Open(Renderer renderer) => new OutputOpen.NoDevice(why);
+
+    public bool Exists => false;
 }
 
 /// <summary>Opens <see cref="NullOutput"/>s.</summary>
