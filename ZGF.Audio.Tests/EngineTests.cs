@@ -162,6 +162,60 @@ public class EngineTests
     }
 
     [Fact]
+    public void A_loop_asked_while_playing_runs_on_past_the_end_without_a_break()
+    {
+        using var rig = new Rig(new ScriptedOutputs().Then(48_000));
+        var samples = Wav.Ramp(48_000);
+        var voice = rig.Play(Wav.Open(Wav.Float32(48_000, 2, samples)));
+        rig.Settle();
+        rig.Pull(4800);
+        rig.Engine.SetLoop(voice, true);
+        var heard = rig.Pull(60_000);
+        for (var i = 0; i < 60_000; i++)
+        {
+            Assert.Equal(samples[((4800 + i) % 48_000) * 2], heard[i * 2]);
+        }
+
+        Assert.IsType<VoiceState.Playing>(rig.Engine.State(voice));
+    }
+
+    [Fact]
+    public void A_loop_turned_off_plays_out_its_pass_and_ends()
+    {
+        using var rig = new Rig(new ScriptedOutputs().Then(48_000));
+        var samples = Wav.Ramp(48_000);
+        var voice = rig.Play(Wav.Open(Wav.Float32(48_000, 2, samples)), new PlayOptions { Loop = true });
+        rig.Settle();
+        rig.Pull(50_000);
+        rig.Engine.SetLoop(voice, false);
+        var heard = rig.Pull(50_000);
+        // Two passes end at 96000: 46000 frames on from 50000.
+        for (var i = 0; i < 46_000; i++)
+        {
+            Assert.Equal(samples[((50_000 + i) % 48_000) * 2], heard[i * 2]);
+        }
+
+        Assert.All(heard[(46_000 * 2)..], s => Assert.Equal(0f, s));
+        rig.Pull(256);
+        Assert.IsType<VoiceState.Ended>(rig.Engine.State(voice));
+    }
+
+    [Fact]
+    public void A_loop_asked_once_the_end_is_made_starts_it_again()
+    {
+        using var rig = new Rig(new ScriptedOutputs().Then(48_000));
+        var samples = Wav.Ramp(4800);
+        var voice = rig.Play(Wav.Open(Wav.Float32(48_000, 2, samples)));
+        rig.Settle();
+        // The worker has made the whole sound and its end.
+        rig.Pull(1024);
+        rig.Engine.SetLoop(voice, true);
+        var heard = rig.Pull(9600);
+        Assert.IsType<VoiceState.Playing>(rig.Engine.State(voice));
+        Assert.Contains(heard[(4000 * 2)..], s => s != 0f);
+    }
+
+    [Fact]
     public void Gain_and_pan_scale_the_sides()
     {
         using var rig = new Rig(new ScriptedOutputs().Then(48_000));

@@ -184,7 +184,8 @@ public sealed class AudioEngine : IDisposable
         _rates[hertz] = _rates.GetValueOrDefault(hertz) + 1;
 
         var startAt = Math.Min(source.Rate.FrameAt(options.StartAt), source.Frames);
-        slot.Setup = new VoiceSetup(slot.Play, source, new Ring(blocks), options.Loop, startAt, slot.Wanted.Seek);
+        slot.Setup = new VoiceSetup(slot.Play, source, new Ring(blocks), startAt, slot.Wanted.Seek);
+        slot.Loop = options.Loop;
         slot.Wanted.Play = slot.Play;
         slot.Wanted.Transport = Transport.Playing;
         slot.Wanted.Gain = options.Gain.Value;
@@ -206,6 +207,20 @@ public sealed class AudioEngine : IDisposable
         if (slot != null)
         {
             slot.Wanted.Gain = gain.Value;
+            slot.Dirty = true;
+        }
+    }
+
+    /// <summary>Loops the voice, or not, from the next <see cref="Update"/>, without a break in what is heard: looped, it
+    /// runs on past its end into its start; unlooped, it ends at the end of the pass it is in (one already running into
+    /// its start a moment ahead of what is heard plays that pass out). A loop asked once its end is already on its way
+    /// to the output starts it again from the start, after a moment's silence.</summary>
+    public void SetLoop(Voice voice, bool loop)
+    {
+        var slot = Live(voice);
+        if (slot != null && slot.Loop != loop)
+        {
+            slot.Loop = loop;
             slot.Dirty = true;
         }
     }
@@ -407,6 +422,11 @@ public sealed class AudioEngine : IDisposable
             slot.Setup = null;
         }
 
+        if (channel.Setup != null)
+        {
+            channel.Setup.Loop = slot.Loop;
+        }
+
         channel.Wants.Back = slot.Wanted;
         channel.Wants.Publish();
     }
@@ -535,6 +555,10 @@ public sealed class AudioEngine : IDisposable
         public VoiceSetup? Setup;
 
         public bool Dirty;
+
+        /// <summary>Whether the play loops, as last asked; sent to its setup.</summary>
+        public bool Loop;
+
         public AudioSource? Source;
         public VoiceState State = new VoiceState.Gone();
 

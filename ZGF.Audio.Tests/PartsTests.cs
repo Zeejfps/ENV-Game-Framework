@@ -100,7 +100,7 @@ public class DecodeWorkerTests
         for (var slot = 0; slot < 16; slot++)
         {
             var source = Wav.Open(Wav.Float32(rates[slot % 8], 2, Wav.Ramp(48_000)));
-            channels[slot].Setup = new VoiceSetup(1, source, new Ring(4), Loop: true, StartAt: 0, SeekBase: 0);
+            channels[slot].Setup = new VoiceSetup(1, source, new Ring(4), StartAt: 0, SeekBase: 0) { Loop = true };
             Ask(slot, 1, 1, 48_000);
         }
 

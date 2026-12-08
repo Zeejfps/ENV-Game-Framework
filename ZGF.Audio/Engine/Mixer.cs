@@ -459,8 +459,11 @@ internal sealed class Mixer
                             break;
                         }
 
-                        voice.Envelope.Set(0f);
-                        voice.Phase = Phase.Finished;
+                        if (AtEnd(slot, voice))
+                        {
+                            break;
+                        }
+
                         return;
                     }
 
@@ -521,8 +524,8 @@ internal sealed class Mixer
         return taken;
     }
 
-    /// <summary>The voice's next block if it holds audio; if it is the source's end the voice is finished, if it failed
-    /// the voice fails, and either way (as for an empty ring) null.</summary>
+    /// <summary>The voice's next block if it holds audio; if it is the source's end the voice is finished (or starts
+    /// again, <see cref="AtEnd"/>), if it failed the voice fails, and either way (as for an empty ring) null.</summary>
     private Block? FinishIfAtEnd(int slot, MixVoice voice)
     {
         var block = Current(voice);
@@ -532,8 +535,7 @@ internal sealed class Mixer
             case BlockKind.Audio:
                 return block;
             case BlockKind.End:
-                voice.Envelope.Set(0f);
-                voice.Phase = Phase.Finished;
+                AtEnd(slot, voice);
                 return null;
             case BlockKind.Failed:
                 Finish(slot, voice, Terminal.Failed, block.Why);
@@ -541,6 +543,21 @@ internal sealed class Mixer
             default:
                 throw new InvalidOperationException($"Unknown block {block.Kind}.");
         }
+    }
+
+    /// <summary>The source's end is the voice's next block: it is finished, unless it was asked to loop after the worker
+    /// made its end, when it starts again from the source's start, silent until its first block. Whether it did.</summary>
+    private bool AtEnd(int slot, MixVoice voice)
+    {
+        voice.Envelope.Set(0f);
+        if (voice.Setup!.Loop && voice.Setup.Source.Frames > 0)
+        {
+            BeginEpoch(slot, voice, EpochKind.Resume, 0);
+            return true;
+        }
+
+        voice.Phase = Phase.Finished;
+        return false;
     }
 
     /// <summary>The block to play from, dropping any of an older epoch or another generation.</summary>
@@ -807,11 +824,12 @@ internal sealed class MixVoice(int history)
 
         var source = Setup!.Source;
         var frame = ticks / den;
-        if (Setup.Loop && source.Frames > 0)
+        // Only a loop takes it past the end (and it may since have been asked not to loop): where it is in its pass.
+        if (frame > source.Frames && source.Frames > 0)
         {
             return frame % source.Frames;
         }
 
-        return Math.Min(frame, source.Frames);
+        return frame;
     }
 }

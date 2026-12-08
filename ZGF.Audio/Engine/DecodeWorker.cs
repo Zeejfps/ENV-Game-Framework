@@ -122,7 +122,6 @@ internal sealed class DecodeWorker
         voice.Generation = ask.Generation;
         voice.Finished = false;
         voice.Resampler.Restart(ask.From * voice.Resampler.Den);
-        voice.EndTicks = voice.Setup.Loop && source.Frames > 0 ? long.MaxValue : source.Frames * voice.Resampler.Den;
     }
 
     /// <summary>Tables built and held now.</summary>
@@ -211,19 +210,20 @@ internal sealed class DecodeWorker
         var block = ring.Writable()!;
         var resampler = voice.Resampler!;
         var start = resampler.Time;
+        var end = EndTicks(voice);
         var made = 0;
         string? failed = null;
         try
         {
             while (made < Block.MostFrames)
             {
-                made += resampler.Produce(block.Samples.AsSpan(made * 2), voice.EndTicks);
-                if (made == Block.MostFrames || resampler.Time >= voice.EndTicks)
+                made += resampler.Produce(block.Samples.AsSpan(made * 2), end);
+                if (made == Block.MostFrames || resampler.Time >= end)
                 {
                     break;
                 }
 
-                Feed(voice);
+                Feed(voice, end);
             }
         }
         catch (AudioFormatException e)
@@ -245,9 +245,30 @@ internal sealed class DecodeWorker
         ring.Written();
     }
 
-    /// <summary>Feeds the resampler the next source frames: silence before the start and (unless looping) past the end;
-    /// a looping source again from its start, so the filter runs across the seam as across any other frames.</summary>
-    private void Feed(WorkVoice voice)
+    /// <summary>Where the voice's output ends, in resampler ticks, as its loop stands now: never while it loops; else
+    /// at the end of the pass of its source it is in (the first, unless it looped before it was asked not to), so a
+    /// loop turned off plays out the pass under way rather than jumping.</summary>
+    private static long EndTicks(WorkVoice voice)
+    {
+        var frames = voice.Setup!.Source.Frames;
+        if (voice.Setup.Loop && frames > 0)
+        {
+            return long.MaxValue;
+        }
+
+        var pass = frames * voice.Resampler!.Den;
+        if (pass == 0)
+        {
+            return 0;
+        }
+
+        return Math.Max(1, (voice.Resampler.Time + pass - 1) / pass) * pass;
+    }
+
+    /// <summary>Feeds the resampler the next source frames: silence before the start and past <paramref name="end"/>;
+    /// short of it, the source again from its start at each of its ends, so the filter runs across a loop's seam as
+    /// across any other frames.</summary>
+    private void Feed(WorkVoice voice, long end)
     {
         var resampler = voice.Resampler!;
         var source = voice.Setup!.Source;
@@ -255,7 +276,7 @@ internal sealed class DecodeWorker
         var want = Math.Min(resampler.Room, Block.MostFrames);
         var next = resampler.NextFeed;
         var frames = source.Frames;
-        if (next < 0 || (next >= frames && !voice.Setup.Loop) || frames == 0)
+        if (next < 0 || next >= end / resampler.Den || frames == 0)
         {
             var silence = next < 0 ? (int)Math.Min(want, -next) : want;
             _stereo.AsSpan(0, silence * 2).Clear();
@@ -329,7 +350,6 @@ internal sealed class DecodeWorker
         public int Rate;
         public int Epoch;
         public int Generation;
-        public long EndTicks;
 
         /// <summary>Its epoch's last block (end or failed) is written; nothing more until a new epoch.</summary>
         public bool Finished = true;

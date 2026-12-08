@@ -67,7 +67,19 @@ internal struct Ask
 /// <summary>How a play was set up, by the engine's thread before it published the play; read by the mixer and the
 /// worker after they took it. <paramref name="SeekBase"/> is the slot's seek count as the play began: seeks up to it
 /// were for earlier plays.</summary>
-internal sealed record VoiceSetup(int Play, AudioSource Source, Ring Ring, bool Loop, long StartAt, int SeekBase);
+internal sealed record VoiceSetup(int Play, AudioSource Source, Ring Ring, long StartAt, int SeekBase)
+{
+    private volatile bool _loop;
+
+    /// <summary>Whether it plays again from its start each time it ends: written by the engine's thread, as the play is
+    /// sent and whenever it is asked to loop or not after, and read by the worker as it makes each block (where the
+    /// source ends) and by the mixer (where a loop asked too late to run on starts it again).</summary>
+    public bool Loop
+    {
+        get => _loop;
+        set => _loop = value;
+    }
+}
 
 internal static class Terminal
 {
