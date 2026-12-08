@@ -10,7 +10,9 @@ internal abstract record PortalOutcome
 {
     private PortalOutcome() { }
 
-    public sealed record Picked(string Path) : PortalOutcome;
+    /// <summary>The chosen files' paths, at least one; several only from a dialog that took
+    /// several.</summary>
+    public sealed record Picked(IReadOnlyList<string> Paths) : PortalOutcome;
 
     /// <summary>The user dismissed the dialog, or it closed without a usable file.</summary>
     public sealed record Cancelled : PortalOutcome;
@@ -261,6 +263,9 @@ internal static unsafe class PortalFilePicker
                 break;
             case LinuxChooser.File:
                 break;
+            case LinuxChooser.Files:
+                options.Add(Entry("multiple", g_variant_new_boolean(1)));
+                break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(chooser), chooser, null);
         }
@@ -344,8 +349,9 @@ internal static unsafe class PortalFilePicker
     }
 
     /// <summary>
-    /// Parses a <c>Response</c>'s <c>(ua{sv})</c>: a code, then results whose <c>uris</c> holds the
-    /// chosen file as a <c>file://</c> URI.
+    /// Parses a <c>Response</c>'s <c>(ua{sv})</c>: a code, then results whose <c>uris</c> holds each
+    /// chosen file as a <c>file://</c> URI. A URI that is not a file's is left out, said so; a
+    /// response with none left is a cancel.
     /// </summary>
     private static PortalOutcome ParseResponse(IntPtr parameters)
     {
@@ -366,22 +372,24 @@ internal static unsafe class PortalFilePicker
         g_variant_unref(results);
         if (uris == IntPtr.Zero) return new PortalOutcome.Cancelled();
 
-        string? uri = null;
-        if (g_variant_n_children(uris) > 0)
+        var paths = new List<string>();
+        var count = g_variant_n_children(uris);
+        for (nuint i = 0; i < count; i++)
         {
-            var first = g_variant_get_child_value(uris, 0);
-            uri = ReadString(g_variant_get_string(first, IntPtr.Zero));
-            g_variant_unref(first);
+            var child = g_variant_get_child_value(uris, i);
+            var uri = ReadString(g_variant_get_string(child, IntPtr.Zero));
+            g_variant_unref(child);
+
+            if (!Uri.TryCreate(uri, UriKind.Absolute, out var parsed) || !parsed.IsFile)
+            {
+                Console.WriteLine($"[FilePicker] The desktop portal returned a non-file URI: {uri}");
+                continue;
+            }
+            // LocalPath undoes the URI's percent-encoding.
+            paths.Add(parsed.LocalPath);
         }
         g_variant_unref(uris);
 
-        if (uri == null) return new PortalOutcome.Cancelled();
-        if (!Uri.TryCreate(uri, UriKind.Absolute, out var parsed) || !parsed.IsFile)
-        {
-            Console.WriteLine($"[FilePicker] The desktop portal returned a non-file URI: {uri}");
-            return new PortalOutcome.Cancelled();
-        }
-        // LocalPath undoes the URI's percent-encoding.
-        return new PortalOutcome.Picked(parsed.LocalPath);
+        return paths.Count == 0 ? new PortalOutcome.Cancelled() : new PortalOutcome.Picked(paths);
     }
 }

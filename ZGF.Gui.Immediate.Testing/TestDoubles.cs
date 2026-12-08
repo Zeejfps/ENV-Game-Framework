@@ -5,10 +5,16 @@ using ZGF.Gui.Testing;
 
 namespace ZGF.Gui.Immediate.Testing;
 
-/// <summary>Answers every picker with <see cref="Answer"/>, or cancels when it is null.</summary>
+/// <summary>Answers every picker of one path with <see cref="Answer"/>, and every picker of several files with
+/// <see cref="Answers"/>, or cancels when the one it reads is null.</summary>
 public sealed class TestFilePicker : IFilePicker
 {
     public string? Answer { get; set; }
+
+    /// <summary>The paths a picker of several files (<see cref="IFilePicker.PickFiles"/>) answers with, or null to
+    /// cancel it; an empty list cancels too, as no dialog answers with no file.</summary>
+    public IReadOnlyList<string>? Answers { get; set; }
+
     public List<string> Titles { get; } = new();
 
     /// <summary>The file name and filters the last save picker offered.</summary>
@@ -20,6 +26,15 @@ public sealed class TestFilePicker : IFilePicker
     public void PickFolder(string title, string? initialDirectory, Action<string> onPicked) => Pick(title, onPicked, null);
 
     public void PickFile(string title, string? initialDirectory, IReadOnlyList<FileFilter>? filters, Action<string> onPicked) => Pick(title, onPicked, null);
+
+    public void PickFiles(string title, string? initialDirectory, IReadOnlyList<FileFilter>? filters, Action<IReadOnlyList<string>> onPicked)
+    {
+        Titles.Add(title);
+        OnOpen?.Invoke();
+        var answers = Answers;
+        if (answers != null && answers.Count > 0)
+            onPicked(answers.ToArray());
+    }
 
     public void PickSaveFile(string title, string? initialDirectory, string? suggestedFileName, IReadOnlyList<FileFilter>? filters, Action<string> onPicked,
         Action onCancelled)

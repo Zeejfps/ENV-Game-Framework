@@ -4,10 +4,11 @@ using System.Text;
 
 namespace ZGF.Desktop.FilePicking;
 
-/// <summary>Which of the three dialogs to run.</summary>
+/// <summary>Which of the three dialogs to run, and whether the file dialog takes several files.</summary>
 internal enum LinuxChooser
 {
     File,
+    Files,
     Folder,
     SaveName,
 }
@@ -43,10 +44,13 @@ internal sealed class LinuxFilePicker : IFilePicker
     }
 
     public void PickFolder(string title, string? initialDirectory, Action<string> onPicked) =>
-        Pick(title, LinuxChooser.Folder, initialDirectory, null, null, onPicked, null);
+        Pick(title, LinuxChooser.Folder, initialDirectory, null, null, paths => onPicked(paths[0]), null);
 
     public void PickFile(string title, string? initialDirectory, IReadOnlyList<FileFilter>? filters, Action<string> onPicked) =>
-        Pick(title, LinuxChooser.File, initialDirectory, null, filters, onPicked, null);
+        Pick(title, LinuxChooser.File, initialDirectory, null, filters, paths => onPicked(paths[0]), null);
+
+    public void PickFiles(string title, string? initialDirectory, IReadOnlyList<FileFilter>? filters, Action<IReadOnlyList<string>> onPicked) =>
+        Pick(title, LinuxChooser.Files, initialDirectory, null, filters, onPicked, null);
 
     public void PickSaveFile(
         string title,
@@ -55,15 +59,17 @@ internal sealed class LinuxFilePicker : IFilePicker
         IReadOnlyList<FileFilter>? filters,
         Action<string> onPicked,
         Action onCancelled) =>
-        Pick(title, LinuxChooser.SaveName, initialDirectory, suggestedFileName, filters, onPicked, onCancelled);
+        Pick(title, LinuxChooser.SaveName, initialDirectory, suggestedFileName, filters, paths => onPicked(paths[0]), onCancelled);
 
+    /// <summary>Runs the dialog on a worker. <paramref name="onPicked"/> gets at least one path,
+    /// and more than one only from <see cref="LinuxChooser.Files"/>.</summary>
     private void Pick(
         string title,
         LinuxChooser chooser,
         string? initialDirectory,
         string? suggestedFileName,
         IReadOnlyList<FileFilter>? filters,
-        Action<string> onPicked,
+        Action<IReadOnlyList<string>> onPicked,
         Action? onCancelled)
     {
         // The picker stays open until it exits — ignore Browse clicks made while one is up, but
@@ -82,12 +88,15 @@ internal sealed class LinuxFilePicker : IFilePicker
         {
             try
             {
-                var path = PickBlocking(title, chooser, initialDirectory, suggestedFileName, filters);
-                if (chooser == LinuxChooser.SaveName && path != null)
-                    path = SaveFileNaming.ApplyDefaultExtension(path, suggestedFileName);
+                var paths = PickBlocking(title, chooser, initialDirectory, suggestedFileName, filters);
+                // A dialog for one path that somehow gave more is taken at its first.
+                if (chooser != LinuxChooser.Files && paths.Count > 1)
+                    paths = [paths[0]];
+                if (chooser == LinuxChooser.SaveName && paths.Count > 0)
+                    paths = [SaveFileNaming.ApplyDefaultExtension(paths[0], suggestedFileName)];
 
-                if (!string.IsNullOrEmpty(path))
-                    _post(() => onPicked(path));
+                if (paths.Count > 0)
+                    _post(() => onPicked(paths));
                 else if (onCancelled != null)
                     _post(onCancelled);
             }
@@ -98,8 +107,8 @@ internal sealed class LinuxFilePicker : IFilePicker
         });
     }
 
-    /// <summary>The chosen path, or null on cancel or when no picker could be shown.</summary>
-    private string? PickBlocking(
+    /// <summary>The chosen paths, none on cancel or when no picker could be shown.</summary>
+    private IReadOnlyList<string> PickBlocking(
         string title,
         LinuxChooser chooser,
         string? initialDirectory,
@@ -110,9 +119,9 @@ internal sealed class LinuxFilePicker : IFilePicker
         switch (outcome)
         {
             case PortalOutcome.Picked picked:
-                return picked.Path;
+                return picked.Paths;
             case PortalOutcome.Cancelled:
-                return null;
+                return [];
             case PortalOutcome.Unavailable unavailable:
                 var command = BuildCommand(title, chooser, initialDirectory, suggestedFileName, filters);
                 if (command == null)
@@ -120,7 +129,7 @@ internal sealed class LinuxFilePicker : IFilePicker
                     Console.WriteLine(
                         $"[FilePicker] No file dialog available: {unavailable.Reason}, and none of zenity, " +
                         $"kdialog or yad is installed. Title: {title}");
-                    return null;
+                    return [];
                 }
                 Console.WriteLine(
                     $"[FilePicker] Desktop portal unavailable ({unavailable.Reason}); using {Path.GetFileName(command.Tool)}.");
@@ -162,6 +171,12 @@ internal sealed class LinuxFilePicker : IFilePicker
 
         List<string> args = [modeFlag, $"--title={title}"];
         if (folder) args.Add("--directory");
+        if (chooser == LinuxChooser.Files)
+        {
+            // One path to a line, as one path is printed; '|', the default, is allowed in a name.
+            args.Add("--multiple");
+            args.Add("--separator=\n");
+        }
         if (saving)
         {
             // --confirm-overwrite is a no-op on newer zenity, which always confirms; passing
@@ -215,10 +230,14 @@ internal sealed class LinuxFilePicker : IFilePicker
         }
         args.Add("--title");
         args.Add(title);
+        // Without --separate-output kdialog puts several paths on one line, split by spaces.
+        if (chooser == LinuxChooser.Files)
+            args.AddRange(["--multiple", "--separate-output"]);
         return [.. args];
     }
 
-    private static string? RunPicker(Command command)
+    /// <summary>The paths the tool printed, one to a line; none on cancel or failure.</summary>
+    private static IReadOnlyList<string> RunPicker(Command command)
     {
         var toolName = Path.GetFileName(command.Tool);
         try
@@ -236,7 +255,7 @@ internal sealed class LinuxFilePicker : IFilePicker
             foreach (var arg in command.Args) psi.ArgumentList.Add(arg);
 
             using var process = Process.Start(psi);
-            if (process == null) return null;
+            if (process == null) return [];
 
             // Read stderr concurrently: a tool that fills the stderr pipe while stdout is being
             // drained would otherwise block forever.
@@ -250,16 +269,15 @@ internal sealed class LinuxFilePicker : IFilePicker
             {
                 if (!string.IsNullOrWhiteSpace(stderr))
                     Console.WriteLine($"[FilePicker] {toolName} exited {process.ExitCode}: {stderr.Trim()}");
-                return null;
+                return [];
             }
 
-            var path = stdout.Trim();
-            return string.IsNullOrEmpty(path) ? null : path;
+            return ChosenPaths.FromLines(stdout);
         }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
         {
             Console.WriteLine($"[FilePicker] {toolName} failed: {e.Message}");
-            return null;
+            return [];
         }
     }
 

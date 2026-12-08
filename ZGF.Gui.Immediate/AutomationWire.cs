@@ -138,7 +138,7 @@ public static class AutomationWire
         new(new("gui_wait_until_ready", "Run frames until posted work, requested updates and the app's tracked background work are done.", false, false,
             [Timeout]),
             a => new AutomationCommand.WaitUntilReady(a.Timeout())),
-        new(new("gui_file_picker", "Answer the next file picker the app opens with a path, or cancel it. Pickers with no answer queued cancel.", false, false,
+        new(new("gui_file_picker", "Answer the next file picker the app opens with a path (a picker of several files with that one), or cancel it. Pickers with no answer queued cancel.", false, false,
             [new("answer", WireArgKind.String, false, "The path the picker returns."), new("cancel", WireArgKind.Boolean, false, "true to cancel it instead.")]),
             ReadFilePicker),
         new(new("gui_file_picker_requests", "Every file picker the app opened, in order, and how each was answered.", true, false, []),

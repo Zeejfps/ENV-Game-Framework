@@ -12,6 +12,9 @@ public sealed class FilePickerDispatcherTests
 
         public void PickFile(string title, string? initialDirectory, IReadOnlyList<FileFilter>? filters, Action<string> onPicked) => Answer(onPicked);
 
+        public void PickFiles(string title, string? initialDirectory, IReadOnlyList<FileFilter>? filters, Action<IReadOnlyList<string>> onPicked) =>
+            Answer(path => onPicked([path, path + "2"]));
+
         public void PickSaveFile(string title, string? initialDirectory, string? suggestedFileName, IReadOnlyList<FileFilter>? filters, Action<string> onPicked,
             Action onCancelled) => Answer(onPicked);
 
@@ -47,6 +50,27 @@ public sealed class FilePickerDispatcherTests
         Assert.Null(picked);
         post();
         Assert.Equal("picked", picked);
+    }
+
+    [Fact]
+    public void Several_picked_files_are_posted_through_the_dispatcher_resolved_on_the_opening_thread()
+    {
+        var dispatcher = new Dispatcher();
+        var resolvedOn = -1;
+        var picker = new UiThreadFilePicker(post => new WorkerPicker(post), () =>
+        {
+            resolvedOn = Environment.CurrentManagedThreadId;
+            return dispatcher;
+        });
+        IReadOnlyList<string>? picked = null;
+
+        picker.PickFiles("Add files", null, null, paths => picked = paths);
+
+        Assert.Equal(Environment.CurrentManagedThreadId, resolvedOn);
+        var post = Assert.Single(dispatcher.Posted);
+        Assert.Null(picked);
+        post();
+        Assert.Equal(["picked", "picked2"], picked);
     }
 
     [Fact]

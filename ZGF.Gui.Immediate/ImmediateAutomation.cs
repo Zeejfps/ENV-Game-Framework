@@ -322,8 +322,8 @@ public sealed class ImmediateAutomation
     public SurfaceImage Capture(SemanticSurface surface, CancellationToken cancel = default) =>
         Invoke(() => _host.Capture(SnapshotNow(), surface), NoDeadline, cancel);
 
-    /// <summary>Answers the next file picker the app opens with <paramref name="path"/>. Pickers with no answer
-    /// queued cancel.</summary>
+    /// <summary>Answers the next file picker the app opens with <paramref name="path"/>, a picker of several files
+    /// with it alone. Pickers with no answer queued cancel.</summary>
     public void QueueFilePickerAnswer(string path, CancellationToken cancel = default) => Invoke(() => FilePicker.Queue(path), NoDeadline, cancel);
 
     /// <summary>Cancels the next file picker the app opens, before the answers queued after.</summary>

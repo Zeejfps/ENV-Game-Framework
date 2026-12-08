@@ -92,4 +92,33 @@ public sealed class ScrollTests
         Assert.Equal("C:/a.dll", picked);
         Assert.Equal(["Open"], frames.FilePicker.Titles);
     }
+
+    [Fact]
+    public void Several_picked_files_arrive_together_on_a_later_frame()
+    {
+        var frames = new UiFrames(new DefaultUiState());
+        frames.FilePicker.Answers = ["C:/a.dll", "C:/b.dll"];
+        IReadOnlyList<string>? picked = null;
+
+        frames.Run(0f, ui => ui.PickFiles("Add", null, [new ZGF.Desktop.FileFilter("Assemblies", ["*.dll"])], paths => picked = paths));
+        Assert.Null(picked);
+        frames.Run(0f, _ => { });
+
+        Assert.Equal(["C:/a.dll", "C:/b.dll"], picked);
+        Assert.Equal(["Add"], frames.FilePicker.Titles);
+    }
+
+    [Fact]
+    public void A_picker_of_several_files_left_unanswered_cancels()
+    {
+        var frames = new UiFrames(new DefaultUiState());
+        frames.FilePicker.Answer = "C:/a.dll";
+        var called = false;
+
+        frames.Run(0f, ui => ui.PickFiles("Add", null, null, _ => called = true));
+        frames.Run(0f, _ => { });
+
+        Assert.False(called);
+        Assert.Equal(["Add"], frames.FilePicker.Titles);
+    }
 }

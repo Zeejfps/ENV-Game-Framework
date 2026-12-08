@@ -48,6 +48,12 @@ internal sealed class UiThreadFilePicker : IFilePicker
         _inner.PickFile(title, initialDirectory, filters, onPicked);
     }
 
+    public void PickFiles(string title, string? initialDirectory, IReadOnlyList<FileFilter>? filters, Action<IReadOnlyList<string>> onPicked)
+    {
+        Resolve();
+        _inner.PickFiles(title, initialDirectory, filters, onPicked);
+    }
+
     public void PickSaveFile(string title, string? initialDirectory, string? suggestedFileName, IReadOnlyList<FileFilter>? filters, Action<string> onPicked,
         Action onCancelled)
     {

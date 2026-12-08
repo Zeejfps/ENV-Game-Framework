@@ -21,6 +21,7 @@ internal sealed class WindowsFilePicker : IFilePicker
     private const uint FOS_OVERWRITEPROMPT = 0x00000002;
     private const uint FOS_PICKFOLDERS = 0x00000020;
     private const uint FOS_FORCEFILESYSTEM = 0x00000040;
+    private const uint FOS_ALLOWMULTISELECT = 0x00000200;
     private const uint SIGDN_FILESYSPATH = 0x80058000;
     private const int ERROR_CANCELLED_HRESULT = unchecked((int)0x800704C7);
     private const uint CLSCTX_INPROC_SERVER = 0x1;
@@ -45,16 +46,23 @@ internal sealed class WindowsFilePicker : IFilePicker
     // waits on the dialog.
     public void PickFolder(string title, string? initialDirectory, Action<string> onPicked)
     {
-        var path = ShowFileDialog(_owner, title, DialogKind.OpenFolder, initialDirectory);
-        if (!string.IsNullOrEmpty(path))
-            onPicked(path);
+        var paths = ShowFileDialog(_owner, title, DialogKind.OpenFolder, initialDirectory);
+        if (paths.Count > 0)
+            onPicked(paths[0]);
     }
 
     public void PickFile(string title, string? initialDirectory, IReadOnlyList<FileFilter>? filters, Action<string> onPicked)
     {
-        var path = ShowFileDialog(_owner, title, DialogKind.OpenFile, initialDirectory, null, filters);
-        if (!string.IsNullOrEmpty(path))
-            onPicked(path);
+        var paths = ShowFileDialog(_owner, title, DialogKind.OpenFile, initialDirectory, null, filters);
+        if (paths.Count > 0)
+            onPicked(paths[0]);
+    }
+
+    public void PickFiles(string title, string? initialDirectory, IReadOnlyList<FileFilter>? filters, Action<IReadOnlyList<string>> onPicked)
+    {
+        var paths = ShowFileDialog(_owner, title, DialogKind.OpenFiles, initialDirectory, null, filters);
+        if (paths.Count > 0)
+            onPicked(paths);
     }
 
     public void PickSaveFile(
@@ -65,11 +73,11 @@ internal sealed class WindowsFilePicker : IFilePicker
         Action<string> onPicked,
         Action onCancelled)
     {
-        var path = ShowFileDialog(_owner, title, DialogKind.SaveFile, initialDirectory, suggestedFileName, filters);
+        var paths = ShowFileDialog(_owner, title, DialogKind.SaveFile, initialDirectory, suggestedFileName, filters);
 
         // SetDefaultExtension has already done this; running it anyway keeps the three platforms
         // producing the same path from the same keystrokes.
-        path = SaveFileNaming.ApplyDefaultExtension(path ?? "", suggestedFileName);
+        var path = SaveFileNaming.ApplyDefaultExtension(paths.Count > 0 ? paths[0] : "", suggestedFileName);
 
         if (!string.IsNullOrEmpty(path))
             onPicked(path);
@@ -80,14 +88,16 @@ internal sealed class WindowsFilePicker : IFilePicker
     private enum DialogKind
     {
         OpenFile,
+        OpenFiles,
         OpenFolder,
         SaveFile,
     }
 
     // Calls IFileDialog/IShellItem methods directly through the COM vtable. This avoids
     // the [ComImport] RCW pattern, which depends on runtime IL generation and is disabled
-    // when PublishAot is set.
-    private static unsafe string? ShowFileDialog(
+    // when PublishAot is set. Returns the chosen paths, none when the user cancelled; only
+    // OpenFiles can return more than one.
+    private static unsafe IReadOnlyList<string> ShowFileDialog(
         IntPtr owner,
         string title,
         DialogKind kind,
@@ -97,6 +107,7 @@ internal sealed class WindowsFilePicker : IFilePicker
     {
         var pickFolder = kind == DialogKind.OpenFolder;
         var saving = kind == DialogKind.SaveFile;
+        var multiple = kind == DialogKind.OpenFiles;
         IntPtr pDialog;
 
         // IFileSaveDialog and IFileOpenDialog both derive from IFileDialog, so once created they
@@ -117,6 +128,8 @@ internal sealed class WindowsFilePicker : IFilePicker
             // IFileDialog vtable (after IUnknown 0..2):
             //   3 Show, 4 SetFileTypes, 9 SetOptions, 10 GetOptions, 12 SetFolder,
             //   15 SetFileName, 17 SetTitle, 20 GetResult, 22 SetDefaultExtension
+            // IFileOpenDialog then adds 27 GetResults (after IFileDialog's last, 26 SetFilter); it is
+            // read only from a dialog created as one.
             var show         = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, int>)vtbl[3];
             var setFileTypes = (delegate* unmanaged[Stdcall]<IntPtr, uint, IntPtr, int>)vtbl[4];
             var setOptions   = (delegate* unmanaged[Stdcall]<IntPtr, uint, int>)vtbl[9];
@@ -129,7 +142,8 @@ internal sealed class WindowsFilePicker : IFilePicker
 
             var extraOptions = FOS_FORCEFILESYSTEM
                 | (pickFolder ? FOS_PICKFOLDERS : 0)
-                | (saving ? FOS_OVERWRITEPROMPT : 0);
+                | (saving ? FOS_OVERWRITEPROMPT : 0)
+                | (multiple ? FOS_ALLOWMULTISELECT : 0);
             uint options;
             Marshal.ThrowExceptionForHR(getOptions(pDialog, &options));
             Marshal.ThrowExceptionForHR(setOptions(pDialog, options | extraOptions));
@@ -186,27 +200,18 @@ internal sealed class WindowsFilePicker : IFilePicker
             }
 
             var hr = show(pDialog, owner);
-            if (hr == ERROR_CANCELLED_HRESULT) return null;
+            if (hr == ERROR_CANCELLED_HRESULT) return [];
             Marshal.ThrowExceptionForHR(hr);
+
+            if (multiple)
+                return ReadResults(pDialog, vtbl);
 
             IntPtr pItem;
             Marshal.ThrowExceptionForHR(getResult(pDialog, &pItem));
             try
             {
-                var itemVtbl = *(IntPtr**)pItem;
-                // IShellItem vtable: 5 = GetDisplayName
-                var getDisplayName = (delegate* unmanaged[Stdcall]<IntPtr, uint, IntPtr*, int>)itemVtbl[5];
-
-                IntPtr pPath;
-                Marshal.ThrowExceptionForHR(getDisplayName(pItem, SIGDN_FILESYSPATH, &pPath));
-                try
-                {
-                    return Marshal.PtrToStringUni(pPath);
-                }
-                finally
-                {
-                    Marshal.FreeCoTaskMem(pPath);
-                }
+                var path = ReadPath(pItem);
+                return string.IsNullOrEmpty(path) ? [] : [path];
             }
             finally
             {
@@ -218,6 +223,68 @@ internal sealed class WindowsFilePicker : IFilePicker
             Release(pDialog);
             foreach (var p in nativeFilterStrings) Marshal.FreeCoTaskMem(p);
             if (pFilterSpecs != IntPtr.Zero) Marshal.FreeCoTaskMem(pFilterSpecs);
+        }
+    }
+
+    // Every item an IFileOpenDialog with FOS_ALLOWMULTISELECT was closed on, through
+    // IFileOpenDialog::GetResults; each item and the array are released as soon as read.
+    private static unsafe IReadOnlyList<string> ReadResults(IntPtr pDialog, IntPtr* dialogVtbl)
+    {
+        var getResults = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr*, int>)dialogVtbl[27];
+
+        IntPtr pArray;
+        Marshal.ThrowExceptionForHR(getResults(pDialog, &pArray));
+        try
+        {
+            var arrayVtbl = *(IntPtr**)pArray;
+            // IShellItemArray vtable (after IUnknown 0..2):
+            //   3 BindToHandler, 4 GetPropertyStore, 5 GetPropertyDescriptionList,
+            //   6 GetAttributes, 7 GetCount, 8 GetItemAt, 9 EnumItems
+            var getCount  = (delegate* unmanaged[Stdcall]<IntPtr, uint*, int>)arrayVtbl[7];
+            var getItemAt = (delegate* unmanaged[Stdcall]<IntPtr, uint, IntPtr*, int>)arrayVtbl[8];
+
+            uint count;
+            Marshal.ThrowExceptionForHR(getCount(pArray, &count));
+            var paths = new List<string>((int)count);
+            for (uint i = 0; i < count; i++)
+            {
+                IntPtr pItem;
+                Marshal.ThrowExceptionForHR(getItemAt(pArray, i, &pItem));
+                try
+                {
+                    var path = ReadPath(pItem);
+                    if (!string.IsNullOrEmpty(path))
+                        paths.Add(path);
+                }
+                finally
+                {
+                    Release(pItem);
+                }
+            }
+            return paths;
+        }
+        finally
+        {
+            Release(pArray);
+        }
+    }
+
+    // The file-system path of an IShellItem, which the caller still owns.
+    private static unsafe string? ReadPath(IntPtr pItem)
+    {
+        var itemVtbl = *(IntPtr**)pItem;
+        // IShellItem vtable (after IUnknown 0..2): 3 BindToHandler, 4 GetParent, 5 GetDisplayName
+        var getDisplayName = (delegate* unmanaged[Stdcall]<IntPtr, uint, IntPtr*, int>)itemVtbl[5];
+
+        IntPtr pPath;
+        Marshal.ThrowExceptionForHR(getDisplayName(pItem, SIGDN_FILESYSPATH, &pPath));
+        try
+        {
+            return Marshal.PtrToStringUni(pPath);
+        }
+        finally
+        {
+            Marshal.FreeCoTaskMem(pPath);
         }
     }
 

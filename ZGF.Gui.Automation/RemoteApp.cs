@@ -195,7 +195,8 @@ public sealed class RemoteApp : IDisposable
     /// <summary>As <see cref="Look(string)"/>, of surface <paramref name="surface"/> alone, as the snapshot lists them.</summary>
     public LookFiles Look(string name, int surface) => LookAt(name, new CaptureTarget.Surface(surface));
 
-    /// <summary>Answers the next file picker the app opens with <paramref name="path"/>. Pickers with no answer queued cancel.</summary>
+    /// <summary>Answers the next file picker the app opens with <paramref name="path"/>, a picker of several files with it
+    /// alone. Pickers with no answer queued cancel.</summary>
     public RemoteApp QueueFilePickerAnswer(string path) => Do(new AutomationCommand.QueueFilePicker(path));
 
     public RemoteApp QueueFilePickerCancel() => Do(new AutomationCommand.QueueFilePicker(null));

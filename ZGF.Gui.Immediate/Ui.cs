@@ -230,6 +230,12 @@ public abstract partial class Ui
     public void PickFile(string title, string? initialDirectory, IReadOnlyList<FileFilter>? filters, Action<string> onPicked) =>
         _dialogs.Add(picker => picker.PickFile(title, initialDirectory, filters, InFrame(onPicked)));
 
+    /// <summary>Shows the OS file picker letting the user choose several files at once, as
+    /// <see cref="PickFile"/> does. <paramref name="onPicked"/> gets every chosen path, at least one.
+    /// See <see cref="IFilePicker.PickFiles"/>.</summary>
+    public void PickFiles(string title, string? initialDirectory, IReadOnlyList<FileFilter>? filters, Action<IReadOnlyList<string>> onPicked) =>
+        _dialogs.Add(picker => picker.PickFiles(title, initialDirectory, filters, InFrame(onPicked)));
+
     /// <summary>Shows the OS folder picker, as <see cref="PickFile"/> does.</summary>
     public void PickFolder(string title, string? initialDirectory, Action<string> onPicked) =>
         _dialogs.Add(picker => picker.PickFolder(title, initialDirectory, InFrame(onPicked)));

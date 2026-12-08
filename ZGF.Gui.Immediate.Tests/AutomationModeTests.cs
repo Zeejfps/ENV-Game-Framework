@@ -65,6 +65,7 @@ public sealed class AutomationModeTests
         public bool PopupOpen;
         public bool DialogOpen;
         public string? Picked;
+        public IReadOnlyList<string>? PickedMany;
         public bool SaveCancelled;
         public ShareOutcome? Shared;
         public string Name = "";
@@ -123,6 +124,8 @@ public sealed class AutomationModeTests
                 ui.Label($"Clicks {Clicks}");
                 if (ui.Button("Open file", id: "open"))
                     ui.PickFile("Open a note", null, null, path => Picked = path);
+                if (ui.Button("Open files", id: "open-many"))
+                    ui.PickFiles("Open notes", null, null, paths => PickedMany = paths);
                 if (ui.Button("Help", id: "help"))
                     ui.OpenUrl("https://example.com/help");
                 if (ui.Button("Fullscreen", id: "fullscreen"))
@@ -387,6 +390,30 @@ public sealed class AutomationModeTests
 
         Click(automation, "help");
         Assert.Equal(new AutomationEffect[] { new AutomationEffect.UrlOpened("https://example.com/help") }, automation.Effects());
+    }
+
+    [AutomatedHostFact]
+    public void A_queued_file_picker_answer_reaches_a_picker_of_several_files_as_its_one_path()
+    {
+        var app = new TestApp();
+        using var running = RunningHost.Start(app);
+        var automation = running.Automation;
+        automation.WaitUntilReady(Timeout);
+
+        automation.QueueFilePickerAnswer(@"C:\notes\today.md");
+        Click(automation, "open-many");
+        automation.WaitUntilReady(Timeout);
+        Assert.Equal([@"C:\notes\today.md"], app.PickedMany);
+
+        app.PickedMany = null;
+        Click(automation, "open-many");
+        automation.WaitUntilReady(Timeout);
+        Assert.Null(app.PickedMany);
+
+        var requests = automation.FilePickerRequests();
+        Assert.Equal(2, requests.Count);
+        Assert.Equal(new FilePickerRequest(FilePickerKind.Files, "Open notes", null, null, null, @"C:\notes\today.md"), requests[0]);
+        Assert.Null(requests[1].Answer);
     }
 
     [AutomatedHostFact]

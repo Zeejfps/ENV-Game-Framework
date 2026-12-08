@@ -15,19 +15,24 @@ internal sealed class MacOsFilePicker : IFilePicker
         _post = post;
     }
 
-    /// <summary>Which of AppleScript's three choosers to run.</summary>
+    /// <summary>Which of AppleScript's three choosers to run, and whether the file chooser takes
+    /// several files.</summary>
     private enum Chooser
     {
         File,
+        Files,
         Folder,
         SaveName,
     }
 
     public void PickFolder(string title, string? initialDirectory, Action<string> onPicked) =>
-        Pick(title, Chooser.Folder, initialDirectory, null, null, onPicked, null);
+        Pick(title, Chooser.Folder, initialDirectory, null, null, paths => onPicked(paths[0]), null);
 
     public void PickFile(string title, string? initialDirectory, IReadOnlyList<FileFilter>? filters, Action<string> onPicked) =>
-        Pick(title, Chooser.File, initialDirectory, null, filters, onPicked, null);
+        Pick(title, Chooser.File, initialDirectory, null, filters, paths => onPicked(paths[0]), null);
+
+    public void PickFiles(string title, string? initialDirectory, IReadOnlyList<FileFilter>? filters, Action<IReadOnlyList<string>> onPicked) =>
+        Pick(title, Chooser.Files, initialDirectory, null, filters, onPicked, null);
 
     public void PickSaveFile(
         string title,
@@ -36,15 +41,17 @@ internal sealed class MacOsFilePicker : IFilePicker
         IReadOnlyList<FileFilter>? filters,
         Action<string> onPicked,
         Action onCancelled) =>
-        Pick(title, Chooser.SaveName, initialDirectory, suggestedFileName, filters, onPicked, onCancelled);
+        Pick(title, Chooser.SaveName, initialDirectory, suggestedFileName, filters, paths => onPicked(paths[0]), onCancelled);
 
+    /// <summary>Runs the chooser on a worker. <paramref name="onPicked"/> gets at least one path,
+    /// and more than one only from <see cref="Chooser.Files"/>.</summary>
     private void Pick(
         string title,
         Chooser chooser,
         string? initialDirectory,
         string? suggestedFileName,
         IReadOnlyList<FileFilter>? filters,
-        Action<string> onPicked,
+        Action<IReadOnlyList<string>> onPicked,
         Action? onCancelled)
     {
         // The picker stays open until it exits — ignore Browse clicks made while one is up, but
@@ -62,12 +69,12 @@ internal sealed class MacOsFilePicker : IFilePicker
         {
             try
             {
-                var path = RunPicker(title, chooser, initialDirectory, suggestedFileName, filters);
-                if (chooser == Chooser.SaveName)
-                    path = SaveFileNaming.ApplyDefaultExtension(path ?? "", suggestedFileName);
+                var paths = RunPicker(title, chooser, initialDirectory, suggestedFileName, filters);
+                if (chooser == Chooser.SaveName && paths.Count > 0)
+                    paths = [SaveFileNaming.ApplyDefaultExtension(paths[0], suggestedFileName)];
 
-                if (!string.IsNullOrEmpty(path))
-                    _post(() => onPicked(path));
+                if (paths.Count > 0)
+                    _post(() => onPicked(paths));
                 else if (onCancelled != null)
                     _post(onCancelled);
             }
@@ -78,7 +85,9 @@ internal sealed class MacOsFilePicker : IFilePicker
         });
     }
 
-    private static string? RunPicker(
+    /// <summary>The chosen paths: none on cancel or when the chooser could not be shown, and more
+    /// than one only from <see cref="Chooser.Files"/>.</summary>
+    private static IReadOnlyList<string> RunPicker(
         string title,
         Chooser chooser,
         string? initialDirectory,
@@ -89,7 +98,8 @@ internal sealed class MacOsFilePicker : IFilePicker
         {
             Chooser.Folder => "choose folder",
             Chooser.SaveName => "choose file name",
-            _ => "choose file",
+            Chooser.File or Chooser.Files => "choose file",
+            _ => throw new ArgumentOutOfRangeException(nameof(chooser), chooser, null),
         };
 
         // AppleScript raises rather than falling back when the default location is not a real
@@ -100,7 +110,7 @@ internal sealed class MacOsFilePicker : IFilePicker
 
         // Only "choose file" takes a type list; "choose file name" has no filter clause at all,
         // so a save dialog on macOS simply does not restrict what can be typed.
-        var ofType = chooser == Chooser.File ? BuildOfTypeClause(filters) : "";
+        var ofType = chooser is Chooser.File or Chooser.Files ? BuildOfTypeClause(filters) : "";
 
         // A type looked up by its extension (one the table below doesn't know, such as an app's own
         // document type) is worked out by UTType, from AppleScriptObjC; once a script uses a
@@ -113,10 +123,22 @@ internal sealed class MacOsFilePicker : IFilePicker
             ? $" default name \"{EscapeForAppleScript(suggestedFileName)}\""
             : "";
 
-        var script =
-            header +
-            $"set chosen to {verb} with prompt \"{EscapeForAppleScript(title)}\"{defaultName}{location}{ofType}\n" +
-            "return POSIX path of chosen";
+        var choose = $"set chosen to {verb} with prompt \"{EscapeForAppleScript(title)}\"{defaultName}{location}{ofType}";
+
+        // Several files come back as a list of aliases, returned as their POSIX paths one to a
+        // line, as the one path is returned on a line of its own; ChosenPaths reads both.
+        var script = chooser == Chooser.Files
+            ? header +
+              choose + " with multiple selections allowed\n" +
+              "set chosenPaths to {}\n" +
+              "repeat with i from 1 to count of chosen\n" +
+              "set end of chosenPaths to POSIX path of (item i of chosen)\n" +
+              "end repeat\n" +
+              "set AppleScript's text item delimiters to linefeed\n" +
+              "return chosenPaths as text"
+            : header +
+              choose + "\n" +
+              "return POSIX path of chosen";
 
         var psi = new ProcessStartInfo
         {
@@ -131,7 +153,7 @@ internal sealed class MacOsFilePicker : IFilePicker
         };
 
         using var process = Process.Start(psi);
-        if (process == null) return null;
+        if (process == null) return [];
 
         var stdout = process.StandardOutput.ReadToEnd();
         var stderr = process.StandardError.ReadToEnd();
@@ -139,20 +161,16 @@ internal sealed class MacOsFilePicker : IFilePicker
 
         if (process.ExitCode != 0)
         {
-            // User cancel returns "User canceled. (-128)" on stderr; treat as null.
-            if (stderr.Contains("-128")) return null;
+            // User cancel returns "User canceled. (-128)" on stderr; treat as no choice.
+            if (stderr.Contains("-128")) return [];
             Console.WriteLine($"[FilePicker] osascript failed ({process.ExitCode}): {stderr.Trim()}");
-            return null;
+            return [];
         }
 
-        var path = stdout.Trim();
-        if (string.IsNullOrEmpty(path)) return null;
-
-        // POSIX path of a folder ends with a trailing slash; trim it (but keep "/" itself).
-        if (path.Length > 1 && path.EndsWith('/'))
-            path = path.TrimEnd('/');
-
-        return path;
+        // osascript ends its result with a newline; ChosenPaths also cuts the slash a folder's
+        // POSIX path ends with.
+        var paths = ChosenPaths.FromLines(stdout);
+        return chooser == Chooser.Files || paths.Count <= 1 ? paths : [paths[0]];
     }
 
     // Uniform Type Identifiers for the extensions we can express. "choose file of type" silently

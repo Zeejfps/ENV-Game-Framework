@@ -7,6 +7,8 @@ public enum FilePickerKind
 {
     Folder,
     File,
+    /// <summary>A picker of several files (<see cref="IFilePicker.PickFiles"/>); automation answers it with one.</summary>
+    Files,
     SaveFile,
 }
 
@@ -47,7 +49,7 @@ internal sealed class AutomationClipboard : IClipboard
 }
 
 /// <summary>Answers each picker the app opens with the next answer queued, a path or a cancel; with none
-/// queued it cancels. UI thread only.</summary>
+/// queued it cancels. A picker of several files is answered with that one path. UI thread only.</summary>
 internal sealed class AutomationFilePicker : IFilePicker
 {
     private readonly Queue<string?> _answers = new();
@@ -62,6 +64,9 @@ internal sealed class AutomationFilePicker : IFilePicker
 
     public void PickFile(string title, string? initialDirectory, IReadOnlyList<FileFilter>? filters, Action<string> onPicked) =>
         Pick(FilePickerKind.File, title, initialDirectory, null, filters, onPicked, null);
+
+    public void PickFiles(string title, string? initialDirectory, IReadOnlyList<FileFilter>? filters, Action<IReadOnlyList<string>> onPicked) =>
+        Pick(FilePickerKind.Files, title, initialDirectory, null, filters, path => onPicked([path]), null);
 
     public void PickSaveFile(string title, string? initialDirectory, string? suggestedFileName, IReadOnlyList<FileFilter>? filters, Action<string> onPicked,
         Action onCancelled) =>
