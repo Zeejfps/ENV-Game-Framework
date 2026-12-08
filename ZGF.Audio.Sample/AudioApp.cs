@@ -76,7 +76,9 @@ internal sealed class AudioApp(AudioEngine audio) : ImmediateGuiApp<DefaultUiSta
         {
             if (ui.Button(t.ActionOpen, id: "open", enabled: !_opening))
             {
-                ui.PickFile(t.OpenTitle, null, [new FileFilter("WAV", ["*.wav"])], path => OpenFile(ui, path));
+                ui.PickFile(t.OpenTitle, null,
+                    [new FileFilter("Sounds", ["*.wav", "*.ogg"]), new FileFilter("WAV", ["*.wav"]), new FileFilter("Ogg Vorbis", ["*.ogg"])],
+                    path => OpenFile(ui, path));
             }
 
             if (ui.Button(t.ActionTone, id: "tone", enabled: !_opening))
@@ -119,16 +121,6 @@ internal sealed class AudioApp(AudioEngine audio) : ImmediateGuiApp<DefaultUiSta
         }
     }
 
-    /// <summary>What reading a file found.</summary>
-    private abstract record FileRead
-    {
-        public sealed record Read(byte[] Bytes) : FileRead;
-
-        public sealed record TooLarge : FileRead;
-
-        public sealed record Unreadable(string Why) : FileRead;
-    }
-
     /// <summary>Reads the file wholly on the thread pool (opening and its length can stall too, on a network mount),
     /// refusing one past the opener's size before reading it, and saying why one can't be read rather than
     /// throwing.</summary>
@@ -140,7 +132,7 @@ internal sealed class AudioApp(AudioEngine audio) : ImmediateGuiApp<DefaultUiSta
         try
         {
             var limit = audio.Opener.Limits.MostBytes;
-            switch (await Task.Run(() => ReadBounded(path, limit)))
+            switch (await Task.Run(() => FileRead.Bounded(path, limit)))
             {
                 case FileRead.Read read:
                     await Open(Path.GetFileName(path), read.Bytes);
@@ -159,29 +151,6 @@ internal sealed class AudioApp(AudioEngine audio) : ImmediateGuiApp<DefaultUiSta
         {
             _opening = false;
             ui.RequestFrame();
-        }
-    }
-
-    /// <summary>The file's bytes, its length taken once and checked: a file that grows meanwhile is read only as far as
-    /// it was, and one that shrinks fails the read.</summary>
-    private static FileRead ReadBounded(string path, long limit)
-    {
-        try
-        {
-            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            var length = file.Length;
-            if (length > limit || length > Array.MaxLength)
-            {
-                return new FileRead.TooLarge();
-            }
-
-            var bytes = new byte[length];
-            file.ReadExactly(bytes);
-            return new FileRead.Read(bytes);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            return new FileRead.Unreadable(e.Message);
         }
     }
 

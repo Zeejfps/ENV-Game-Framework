@@ -1,0 +1,10 @@
+{
+  "channels": 2,
+  "rate": 44100,
+  "frames": 220500,
+  "pcm_total": 220500,
+  "order": "Vorbis I section 4.3.9",
+  "decoder": "Xiph.Org libVorbis 1.3.7",
+  "encoder": "ffmpeg 8.0, encoding with /opt/homebrew/Cellar/libvorbis/1.3.7/lib/libvorbisenc.2.dylib (Xiph.Org libVorbis 1.3.7)",
+  "made_by": "ffmpeg -hide_banner -loglevel error -y -f lavfi -i 'aevalsrc=0.25*random(0)-0.125+0.3*sin(2*PI*440*t)|0.25*random(1)-0.125+0.3*sin(2*PI*587*t):s=44100:d=5' -c:a libvorbis -q:a 6 -fflags +bitexact -flags:a +bitexact -serial_offset 1000 -f ogg bench-stereo-44k-q6.ogg"
+}

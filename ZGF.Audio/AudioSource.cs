@@ -7,6 +7,9 @@ namespace ZGF.Audio;
 public enum AudioFormat
 {
     Wav,
+
+    /// <summary>Ogg Vorbis (Vorbis I).</summary>
+    Vorbis,
 }
 
 /// <summary>A sound opened and checked, ready to play. Immutable: many voices may play it at once, each with its own
@@ -15,11 +18,12 @@ public sealed class AudioSource
 {
     private readonly Func<IAudioDecoder> _newDecoder;
 
-    internal AudioSource(AudioFormat format, int channels, SampleRate rate, long frames, bool truncated, StereoFold fold,
-        long decoderBytes, Func<IAudioDecoder> newDecoder)
+    internal AudioSource(AudioFormat format, int channels, SampleRate rate, long frames, bool truncated, bool gapless,
+        StereoFold fold, long decoderBytes, Func<IAudioDecoder> newDecoder)
     {
         Format = format;
         Truncated = truncated;
+        Gapless = gapless;
         Channels = channels;
         Rate = rate;
         Frames = frames;
@@ -44,8 +48,9 @@ public sealed class AudioSource
     public bool Truncated { get; }
 
     /// <summary>Whether its first and last samples are exactly those its maker meant, so a loop of it has no gap. A WAV
-    /// is, unless it was cut short.</summary>
-    public bool Gapless => Format == AudioFormat.Wav && !Truncated;
+    /// is, unless it was cut short; an Ogg Vorbis is where its stream ends as it says (its last page's granule trims
+    /// its end), not where a file cut short ends it at a packet.</summary>
+    public bool Gapless { get; }
 
     internal StereoFold Fold { get; }
 

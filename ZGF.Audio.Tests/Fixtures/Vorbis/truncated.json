@@ -1,0 +1,10 @@
+{
+  "channels": 1,
+  "rate": 8000,
+  "frames": 16128,
+  "pcm_total": 16128,
+  "order": "Vorbis I section 4.3.9",
+  "decoder": "Xiph.Org libVorbis 1.3.7",
+  "encoder": "ffmpeg 8.0, encoding with /opt/homebrew/Cellar/libvorbis/1.3.7/lib/libvorbisenc.2.dylib (Xiph.Org libVorbis 1.3.7), then tools/regranule.py",
+  "made_by": "python3 tools/regranule.py long-mono-8k-q3.ogg truncated.ogg cut-tail 700"
+}

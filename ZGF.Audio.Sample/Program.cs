@@ -10,7 +10,8 @@ internal static class Program
     {
         if (args.Contains("--smoke"))
         {
-            return Smoke.Run(silent: args.Contains("--none"));
+            var file = args.FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal));
+            return Smoke.Run(silent: args.Contains("--none"), file);
         }
 
         using var audio = AudioEngine.Start(new AudioEngineOptions

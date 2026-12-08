@@ -20,13 +20,12 @@ Decided with the user (2026-12-05):
 
 | Project | What | References |
 |---|---|---|
-| `ZGF.Audio` | The engine: its API, voices, the decode worker, the resampler, the mixer, WAV, the decoder seam and the platform outputs (`Platforms/`). No UI. `IsAotCompatible`. net10. | `Mp3Sharp`, `VorbisSharp` |
+| `ZGF.Audio` | The engine: its API, voices, the decode worker, the resampler, the mixer, WAV, Ogg Vorbis (`Decoding/Ogg`, `Decoding/Vorbis`; see [vorbis-decoder.md](vorbis-decoder.md)), the decoder seam and the platform outputs (`Platforms/`). No UI. `IsAotCompatible`. net10. | `Mp3Sharp` |
 | `Mp3Sharp` | MPEG-1, 2 and 2.5 Layer III to float PCM. A repo of its own, a submodule here, as `PngSharp` and `JpegSharp` are, with its tests, fuzzer and benchmarks; `IsAotCompatible`. | none |
-| `VorbisSharp` | Ogg and Vorbis I to float PCM. The same arrangement. | none |
 | `ZGF.Audio.Tests` | The engine's tests, over scripted outputs and a decode worker the test steps. | `ZGF.Audio` |
 | `ZGF.Audio.Sample` | A `ZGF.Gui.Immediate` app: open a file, play, pause, seek, loop, several voices, the output's state, latency and glitch counts; `--smoke` plays a generated tone and exits 0. How each OS is checked. | `ZGF.Audio`, `ZGF.Gui.Immediate` |
 
-`Directory.Build.props`' `IsSubmoduleProject` gains `Mp3Sharp` and `VorbisSharp`. `ZGF.Audio` references no `ZGF.Gui*`
+`Directory.Build.props`' `IsSubmoduleProject` gains `Mp3Sharp`. `ZGF.Audio` references no `ZGF.Gui*`
 or `ZGF.Desktop`: a game without the GUI can play sound. An app owns its engine and passes it to what needs it; there is
 no static `Audio.Current` (coding rule 2). On iOS (built, not run) `Start` gives an engine whose output is
 `NoDevice(Unsupported)`.
@@ -41,7 +40,7 @@ using var audio = AudioEngine.Start(new AudioEngineOptions());   // on the threa
 AudioOpen opened = await audio.Opener.OpenAsync(bytes, ct);
 // Opened(source) | Unsupported(format) | Malformed(why) | TooLarge(limit)
 if (opened is not AudioOpen.Opened ok) { /* say why */ }
-AudioSource source = ok.Source;   // Format, Channels, Rate, Duration, Gapless (true only where the file says how), Chained (Vorbis: first link only)
+AudioSource source = ok.Source;   // Format, Channels, Rate, Duration, Gapless (true only where the file says how)
 
 PlayResult result = audio.Play(source, new PlayOptions(Gain.Unity, Pan.Centre, loop: false, startAt: TimeSpan.Zero));
 // Started(voice) | NoVoiceFree | OverBudget
@@ -375,7 +374,7 @@ past it, which the opener turns into `TooLarge`.
     before `t` is dropped. The bit-exact tests decide: if they show more granules matter, the count grows. Tested bit
     for bit against decoding from the start, at every frame of files that include MPEG-2 8 kb/s stereo, other low
     bitrates built to lean on the reservoir, and a file where `t − 1` needs no reservoir but `t − 2` does.
-- **`VorbisSharp`**: Ogg pages (CRC checked), packets assembled across pages; Vorbis I as modern encoders write it
+- **Vorbis** — *superseded by [vorbis-decoder.md](vorbis-decoder.md)* (decided with the user 2026-12-06: inside `ZGF.Audio`, not a submodule; a chained file is `Unsupported`; a missing or damaged page with the stream going on after it is `Malformed`, not silence). The original draft, kept for its history: Ogg pages (CRC checked), packets assembled across pages; Vorbis I as modern encoders write it
   and the fixtures cover: codebooks, floor 1, residues 0, 1 and 2, coupling, the inverse MDCT and windows. **Floor 0**
   (written by no encoder since 2000) is `Unsupported(Floor0)`, as is anything the fixtures don't exercise: nothing is
   claimed that isn't tested. The **first logical stream** (by its serial, from its BOS page) is the source; a chained

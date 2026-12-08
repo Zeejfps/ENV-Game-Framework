@@ -2,19 +2,45 @@ using System.Diagnostics;
 
 namespace ZGF.Audio.Sample;
 
-/// <summary><c>--smoke</c>: plays a half-second tone to its end and exits 0, with no window. Where there is no device
-/// (CI), saying so is a pass; a voice that fails, or doesn't end in time, is not.</summary>
+/// <summary><c>--smoke [file]</c>: plays a half-second tone, or the file (a WAV or an Ogg Vorbis), to its end and exits
+/// 0, with no window. Where there is no device (CI), saying so is a pass once the sound has opened and started; a sound
+/// that doesn't open, a voice that fails, or one that doesn't end in time, is not.</summary>
 internal static class Smoke
 {
-    public static int Run(bool silent)
+    public static int Run(bool silent, string? file)
     {
         using var audio = AudioEngine.Start(new AudioEngineOptions { Output = silent ? OutputChoice.None : OutputChoice.System });
-        var opened = audio.Opener.OpenAsync(Tone.Wav(440, TimeSpan.FromSeconds(0.5))).GetAwaiter().GetResult();
+        byte[] bytes;
+        if (file == null)
+        {
+            bytes = Tone.Wav(440, TimeSpan.FromSeconds(0.5));
+        }
+        else
+        {
+            switch (FileRead.Bounded(file, audio.Opener.Limits.MostBytes))
+            {
+                case FileRead.Read read:
+                    bytes = read.Bytes;
+                    break;
+                case FileRead.TooLarge:
+                    Console.Error.WriteLine($"{file} is larger than the opener takes ({audio.Opener.Limits.MostBytes} bytes).");
+                    return 1;
+                case FileRead.Unreadable unreadable:
+                    Console.Error.WriteLine($"{file} can't be read: {unreadable.Why}");
+                    return 1;
+                default:
+                    throw new InvalidOperationException("Unknown file read.");
+            }
+        }
+
+        var opened = audio.Opener.OpenAsync(bytes).GetAwaiter().GetResult();
         if (opened is not AudioOpen.Opened ok)
         {
-            Console.Error.WriteLine($"The tone didn't open: {opened}");
+            Console.Error.WriteLine($"{file ?? "The tone"} didn't open: {opened}");
             return 1;
         }
+
+        Console.WriteLine($"opened: {ok.Source.Format}, {ok.Source.Channels} ch, {ok.Source.Rate.Hertz} Hz, {ok.Source.Duration}");
 
         if (audio.Play(ok.Source) is not PlayResult.Started started)
         {
@@ -24,7 +50,7 @@ internal static class Smoke
 
         var clock = Stopwatch.StartNew();
         AudioOutputState? said = null;
-        while (clock.Elapsed < TimeSpan.FromSeconds(5))
+        while (clock.Elapsed < ok.Source.Duration + TimeSpan.FromSeconds(5))
         {
             audio.Update();
             if (audio.Output != said)
