@@ -395,11 +395,7 @@ public abstract class RenderedCanvasBase : ICanvas
             Inst = new RectInstance
             {
                 Rect = Transformed(left, bottom, width, height),
-                BorderRadius = new Vector4(
-                    style.BorderRadius.TopLeft.Value * savg,
-                    style.BorderRadius.TopRight.Value * savg,
-                    style.BorderRadius.BottomRight.Value * savg,
-                    style.BorderRadius.BottomLeft.Value * savg),
+                BorderRadius = FitRadii(style.BorderRadius, pos.Right - pos.Left, pos.Top - pos.Bottom) * savg,
                 BorderSize = new Vector4(
                     SnapStroke(style.BorderSize.Top.Value) * savg,
                     SnapStroke(style.BorderSize.Right.Value) * savg,
@@ -414,6 +410,23 @@ public abstract class RenderedCanvasBase : ICanvas
             }
         });
     }
+
+    /// <summary>
+    /// <paramref name="radius"/> as (tl, tr, br, bl), scaled down as CSS does when two corners on a side
+    /// would overlap on a <paramref name="width"/> by <paramref name="height"/> rect, so a radius larger
+    /// than the rect, as a pill's 999 is, rounds its ends fully. The shaders assume the corners fit;
+    /// past half the rect they draw nothing.
+    /// </summary>
+    internal static Vector4 FitRadii(in BorderRadiusStyle radius, float width, float height)
+    {
+        var r = new Vector4(radius.TopLeft.Value, radius.TopRight.Value, radius.BottomRight.Value, radius.BottomLeft.Value);
+        var fit = MathF.Min(
+            MathF.Min(Fits(width, r.X + r.Y), Fits(width, r.W + r.Z)),
+            MathF.Min(Fits(height, r.X + r.W), Fits(height, r.Y + r.Z)));
+        return fit < 1f ? r * MathF.Max(fit, 0f) : r;
+    }
+
+    private static float Fits(float side, float corners) => corners > side ? side / corners : 1f;
 
     public void DrawBoxShadow(in DrawBoxShadowInputs inputs)
     {
@@ -450,11 +463,7 @@ public abstract class RenderedCanvasBase : ICanvas
             {
                 OuterRect = new Vector4(shadowRect.X - pad, shadowRect.Y - pad, shadowRect.Z + pad * 2f, shadowRect.W + pad * 2f),
                 ShadowRect = shadowRect,
-                BorderRadius = new Vector4(
-                    radius.TopLeft.Value * savg,
-                    radius.TopRight.Value * savg,
-                    radius.BottomRight.Value * savg,
-                    radius.BottomLeft.Value * savg),
+                BorderRadius = FitRadii(radius, pos.Right - pos.Left + spread * 2f, pos.Top - pos.Bottom + spread * 2f) * savg,
                 Sigma = sigma,
                 Color = Tint(shadow.Color.Value),
                 ClipIndex = (uint)_clipStack.Peek(),
