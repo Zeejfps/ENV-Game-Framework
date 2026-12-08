@@ -224,10 +224,4 @@ public class WavTests
         "OpusHead"u8.CopyTo(page.AsSpan(28));
         Assert.Equal(AudioKind.Opus, AudioIdentify.Of(page));
     }
-
-    [Fact]
-    public void Mp3_is_recognised_and_not_yet_played()
-    {
-        Assert.Equal("MP3", Assert.IsType<AudioOpen.Unsupported>(Open([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 0])).Format);
-    }
 }

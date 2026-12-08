@@ -1,0 +1,9 @@
+{
+  "channels": 2,
+  "rate": 8000,
+  "frames": 9216,
+  "encoder": "LAME 3.100",
+  "decoder": "mpg123 1.33.0",
+  "made_by": "tools/mp3fixture.py signal low-stereo-8k.wav sweep 8000 2 1.0; lame --quiet --noreplaygain -b 8 low-stereo-8k.wav low-stereo-8k.mp3",
+  "decoded_by": "mpg123 -q -e f32 -O low-stereo-8k.f32 low-stereo-8k.mp3"
+}

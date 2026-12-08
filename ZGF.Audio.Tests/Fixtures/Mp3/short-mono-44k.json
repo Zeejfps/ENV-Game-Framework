@@ -1,0 +1,9 @@
+{
+  "channels": 1,
+  "rate": 44100,
+  "frames": 309,
+  "encoder": "LAME 3.100",
+  "decoder": "mpg123 1.33.0",
+  "made_by": "tools/mp3fixture.py signal short-mono-44k.wav sine 44100 1 0.007; lame --quiet --noreplaygain -b 128 short-mono-44k.wav short-mono-44k.mp3",
+  "decoded_by": "mpg123 -q -e f32 -O short-mono-44k.f32 short-mono-44k.mp3"
+}

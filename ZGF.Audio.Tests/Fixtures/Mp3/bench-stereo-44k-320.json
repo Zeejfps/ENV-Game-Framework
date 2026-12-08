@@ -1,0 +1,9 @@
+{
+  "channels": 2,
+  "rate": 44100,
+  "frames": 220500,
+  "encoder": "LAME 3.100",
+  "decoder": "mpg123 1.33.0",
+  "made_by": "tools/mp3fixture.py signal bench-stereo-44k-320.wav noise 44100 2 5.0; lame --quiet --noreplaygain -b 320 bench-stereo-44k-320.wav bench-stereo-44k-320.mp3",
+  "decoded_by": "mpg123 -q -e f32 -O bench-stereo-44k-320.f32 bench-stereo-44k-320.mp3"
+}

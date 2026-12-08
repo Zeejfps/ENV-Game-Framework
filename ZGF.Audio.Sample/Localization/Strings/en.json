@@ -9,7 +9,7 @@
   "action.clear": "Clear ended",
   "loop": "Loop",
   "open.title": "Open a sound",
-  "source.none": "No sound open: open a WAV or Ogg Vorbis file, or play a tone.",
+  "source.none": "No sound open: open a WAV, Ogg Vorbis or MP3 file, or play a tone.",
   "source.opening": "Opening…",
   "source.about": "{name}: {channels} ch, {rate} Hz, {length}",
   "source.failed": "It didn't open: {why}",

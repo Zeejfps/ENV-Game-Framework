@@ -52,7 +52,7 @@ public sealed class AudioOpener
             return kind switch
             {
                 AudioKind.Wav => new AudioOpen.Opened(WavSource.Open(bytes, limits, ct)),
-                AudioKind.Mp3 => new AudioOpen.Unsupported("MP3"),
+                AudioKind.Mp3 => new AudioOpen.Opened(Mp3Source.Open(bytes, limits, ct)),
                 AudioKind.Vorbis or AudioKind.Opus or AudioKind.OtherOgg => OpenOgg(bytes, limits, ct),
                 AudioKind.Flac => new AudioOpen.Unsupported("FLAC"),
                 AudioKind.Mp4 => new AudioOpen.Unsupported("MP4 audio (AAC)"),

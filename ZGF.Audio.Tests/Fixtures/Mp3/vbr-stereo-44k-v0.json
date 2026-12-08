@@ -1,0 +1,9 @@
+{
+  "channels": 2,
+  "rate": 44100,
+  "frames": 13230,
+  "encoder": "LAME 3.100",
+  "decoder": "mpg123 1.33.0",
+  "made_by": "tools/mp3fixture.py signal vbr-stereo-44k-v0.wav sweep 44100 2 0.3; lame --quiet --noreplaygain -V 0 vbr-stereo-44k-v0.wav vbr-stereo-44k-v0.mp3",
+  "decoded_by": "mpg123 -q -e f32 -O vbr-stereo-44k-v0.f32 vbr-stereo-44k-v0.mp3"
+}

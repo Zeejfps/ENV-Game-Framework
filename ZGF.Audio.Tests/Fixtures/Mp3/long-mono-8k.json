@@ -1,0 +1,9 @@
+{
+  "channels": 1,
+  "rate": 8000,
+  "frames": 33408,
+  "encoder": "LAME 3.100",
+  "decoder": "mpg123 1.33.0",
+  "made_by": "tools/mp3fixture.py signal long-mono-8k.wav sweep 8000 1 4.0; lame --quiet --noreplaygain -b 8 long-mono-8k.wav long-mono-8k.mp3",
+  "decoded_by": "mpg123 -q -e f32 -O long-mono-8k.f32 long-mono-8k.mp3"
+}

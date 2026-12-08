@@ -10,6 +10,9 @@ public enum AudioFormat
 
     /// <summary>Ogg Vorbis (Vorbis I).</summary>
     Vorbis,
+
+    /// <summary>MPEG-1, 2 or 2.5 Layer III.</summary>
+    Mp3,
 }
 
 /// <summary>A sound opened and checked, ready to play. Immutable: many voices may play it at once, each with its own
@@ -49,7 +52,8 @@ public sealed class AudioSource
 
     /// <summary>Whether its first and last samples are exactly those its maker meant, so a loop of it has no gap. A WAV
     /// is, unless it was cut short; an Ogg Vorbis is where its stream ends as it says (its last page's granule trims
-    /// its end), not where a file cut short ends it at a packet.</summary>
+    /// its end), not where a file cut short ends it at a packet; an MP3 is where its LAME tag gives the encoder's delay
+    /// and padding and every frame it counts is there, whole.</summary>
     public bool Gapless { get; }
 
     internal StereoFold Fold { get; }

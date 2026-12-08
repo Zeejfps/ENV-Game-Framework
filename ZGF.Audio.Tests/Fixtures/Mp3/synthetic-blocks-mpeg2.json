@@ -1,0 +1,9 @@
+{
+  "channels": 2,
+  "rate": 16000,
+  "frames": 13824,
+  "encoder": "ZGF.Audio.Tests Mp3Synthetic.Make(\"synthetic-blocks-mpeg2\")",
+  "decoder": "mpg123 1.33.0",
+  "made_by": "ZGF_WRITE_SYNTHETIC=. dotnet test ../../ --filter 'FullyQualifiedName~Mp3SyntheticTests.The_committed_stream_is_the_builders'",
+  "decoded_by": "mpg123 -q -e f32 -O synthetic-blocks-mpeg2.f32 synthetic-blocks-mpeg2.mp3"
+}

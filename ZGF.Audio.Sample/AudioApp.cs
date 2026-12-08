@@ -77,7 +77,8 @@ internal sealed class AudioApp(AudioEngine audio) : ImmediateGuiApp<DefaultUiSta
             if (ui.Button(t.ActionOpen, id: "open", enabled: !_opening))
             {
                 ui.PickFile(t.OpenTitle, null,
-                    [new FileFilter("Sounds", ["*.wav", "*.ogg"]), new FileFilter("WAV", ["*.wav"]), new FileFilter("Ogg Vorbis", ["*.ogg"])],
+                    [new FileFilter("Sounds", ["*.wav", "*.ogg", "*.mp3"]), new FileFilter("WAV", ["*.wav"]), new FileFilter("Ogg Vorbis", ["*.ogg"]),
+                        new FileFilter("MP3", ["*.mp3"])],
                     path => OpenFile(ui, path));
             }
 

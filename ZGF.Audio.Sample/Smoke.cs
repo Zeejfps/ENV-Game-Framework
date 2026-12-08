@@ -2,9 +2,9 @@ using System.Diagnostics;
 
 namespace ZGF.Audio.Sample;
 
-/// <summary><c>--smoke [file]</c>: plays a half-second tone, or the file (a WAV or an Ogg Vorbis), to its end and exits
-/// 0, with no window. Where there is no device (CI), saying so is a pass once the sound has opened and started; a sound
-/// that doesn't open, a voice that fails, or one that doesn't end in time, is not.</summary>
+/// <summary><c>--smoke [file]</c>: plays a half-second tone, or the file (a WAV, an Ogg Vorbis or an MP3), to its end and
+/// exits 0, with no window. Where there is no device (CI), saying so is a pass once the sound has opened and started; a
+/// sound that doesn't open, a voice that fails, or one that doesn't end in time, is not.</summary>
 internal static class Smoke
 {
     public static int Run(bool silent, string? file)

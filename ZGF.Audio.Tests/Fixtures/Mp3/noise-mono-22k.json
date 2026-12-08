@@ -1,0 +1,9 @@
+{
+  "channels": 1,
+  "rate": 22050,
+  "frames": 11025,
+  "encoder": "LAME 3.100",
+  "decoder": "mpg123 1.33.0",
+  "made_by": "tools/mp3fixture.py signal noise-mono-22k.wav noise 22050 1 0.5; lame --quiet --noreplaygain -b 64 noise-mono-22k.wav noise-mono-22k.mp3",
+  "decoded_by": "mpg123 -q -e f32 -O noise-mono-22k.f32 noise-mono-22k.mp3"
+}

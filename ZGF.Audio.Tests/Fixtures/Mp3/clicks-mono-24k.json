@@ -1,0 +1,9 @@
+{
+  "channels": 1,
+  "rate": 24000,
+  "frames": 10944,
+  "encoder": "LAME 3.100",
+  "decoder": "mpg123 1.33.0",
+  "made_by": "tools/mp3fixture.py signal clicks-mono-24k.wav clicks 24000 1 0.4; lame --quiet --noreplaygain -b 48 clicks-mono-24k.wav clicks-mono-24k.mp3",
+  "decoded_by": "mpg123 -q -e f32 -O clicks-mono-24k.f32 clicks-mono-24k.mp3"
+}
