@@ -580,12 +580,15 @@ public static partial class UiWidgets
     /// icon sits where the mark would, unless another item of the menu has an icon beside its mark,
     /// when every icon and label lines up after the marks. <paramref name="shortcut"/> is only
     /// displayed, in the platform's spelling; the window system's menu bar also picks the item by it.
-    /// <paramref name="detail"/> is shown where a shortcut would be, in a menu drawn in the window. Ids work as for <see cref="Button"/>.</summary>
+    /// <paramref name="detail"/> is shown where a shortcut would be, in a menu drawn in the window. Ids work as for <see cref="Button"/>.
+    /// While <paramref name="busy"/>, what it stands for is still being got: it can't be picked, and a
+    /// <see cref="UiWidgets.Spinner"/> turns where its icon goes, so the item already has its place and
+    /// width and only comes alive when it is ready.</summary>
     public static bool MenuItem(this Ui ui, string label, Shortcut? shortcut = null, bool enabled = true, bool? check = null, string? id = null,
-        UiIcon? icon = null, string? detail = null)
+        UiIcon? icon = null, string? detail = null, bool busy = false)
     {
         var mark = check == true ? MenuMark.Check : MenuMark.None;
-        return ui.MenuItem(label, shortcut, enabled, mark, check != null, id, icon, keepOpen: false, detail);
+        return ui.MenuItem(label, shortcut, enabled && !busy, mark, check != null, id, icon, keepOpen: false, detail, busy: busy);
     }
 
     /// <summary>One choice of a set: shows a dot when <paramref name="selected"/> and leaves room
@@ -609,7 +612,7 @@ public static partial class UiWidgets
     /// mark and shows <paramref name="icon"/> in the icon column after it. One that <paramref name="flipsMark"/>
     /// has its mark turned over by the caller on the frame it is picked.</summary>
     private static bool MenuItem(this Ui ui, string label, Shortcut? shortcut, bool enabled, MenuMark mark, bool markable, string? id, UiIcon? icon,
-        bool keepOpen, string? detail = null, bool flipsMark = false)
+        bool keepOpen, string? detail = null, bool flipsMark = false, bool busy = false)
     {
         if (RecordingSystemMenus(ui) is { } system)
             return system.Item(id ?? label, label, shortcut, enabled, mark != MenuMark.None);
@@ -638,11 +641,19 @@ public static partial class UiWidgets
         var iconColumn = besideMark || menuHasIconColumn;
         var markedAfter = (mark != MenuMark.None) != (picked && flipsMark);
         ui.Semantics(i.Id, SemanticRole.MenuItem, label,
-            (markedAfter ? SemanticStates.Checked : SemanticStates.None) | (enabled ? SemanticStates.None : SemanticStates.Disabled));
+            (markedAfter ? SemanticStates.Checked : SemanticStates.None) | (enabled ? SemanticStates.None : SemanticStates.Disabled)
+            | (busy ? SemanticStates.Busy : SemanticStates.None));
 
         using (ui.Row(i.Id, MenuRowBox(theme, highlighted)))
         {
-            if (iconColumn)
+            if (busy)
+            {
+                // The spinner in the icon's place, so the label sits where it will once the item is ready.
+                if (iconColumn)
+                    MarkColumn(ui, mark, null, color);
+                BusyColumn(ui);
+            }
+            else if (iconColumn)
             {
                 MarkColumn(ui, mark, null, color);
                 IconColumn(ui, icon);
@@ -683,6 +694,14 @@ public static partial class UiWidgets
                     ui.Paint(color, static (p, c) => p.Circle(new PointF(p.Rect.X + p.Rect.Width / 2, p.Rect.Y + p.Rect.Height / 2), p.Rect.Height * 0.2f, c));
             }
         }
+    }
+
+    /// <summary>The column of a busy item's icon: a spinner, on the popup's surface.</summary>
+    private static void BusyColumn(Ui ui)
+    {
+        var theme = ui.Theme;
+        using (ui.Box(new Box { Width = theme.MenuIconColumnWidth, Height = Sizing.Grow(), AlignX = Align.Center, AlignY = Align.Center }))
+            ui.Spinner(theme.SurfaceRaised, color: theme.TextDisabled);
     }
 
     private static void IconColumn(Ui ui, UiIcon? icon)

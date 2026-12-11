@@ -9,6 +9,7 @@ public sealed class MenuTests
     private readonly UiFrames _frames;
     private readonly List<string> _picks = new();
     private bool _dark;
+    private bool _sharing = true;
     private int _underClicks;
 
     public MenuTests() => _frames = new UiFrames(new DefaultUiState(), body: Body);
@@ -24,6 +25,7 @@ public sealed class MenuTests
                     if (ui.MenuItem("Open", Shortcut.Command(KeyboardKey.O))) _picks.Add("Open");
                     ui.MenuSeparator();
                     if (ui.MenuItem("Save", enabled: false)) _picks.Add("Save");
+                    if (ui.MenuItem("Share", busy: _sharing)) _picks.Add("Share");
                 }
             }
             using (var view = ui.Menu("View"))
@@ -62,6 +64,24 @@ public sealed class MenuTests
         Assert.Equal(["Open"], _picks);
         Assert.False(Open("Open"));
         Assert.Equal(0, _underClicks);
+    }
+
+    [Fact]
+    public void A_busy_item_cannot_be_picked_says_it_is_busy_and_keeps_its_width_once_ready()
+    {
+        OpenFile();
+        var busyAt = _frames.TextRect("Share").X;
+
+        _frames.ClickOn(ui => MenuItems.In(ui, "File", "Share"));
+        Assert.Empty(_picks);
+        Assert.True(_frames.Find(Selector.OfRole(SemanticRole.MenuItem, "Share")).States.HasFlag(SemanticStates.Busy));
+
+        // Still open: a busy item, like a disabled one, doesn't close the menu.
+        _sharing = false;
+        _frames.Frame();
+        Assert.Equal(busyAt, _frames.TextRect("Share").X);
+        _frames.ClickOn(ui => MenuItems.In(ui, "File", "Share"));
+        Assert.Equal(["Share"], _picks);
     }
 
     [Fact]
