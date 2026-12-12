@@ -59,11 +59,12 @@ public readonly struct TabStrip : IDisposable
     /// <paramref name="current"/> is marked in a muted color instead of the accent. A tab picked
     /// from the strip's tab list returns <see cref="TabResult.Selected"/> on the next frame.
     /// <paramref name="icon"/>, when given, sits before the label, which is drawn in the font
-    /// <paramref name="font"/> names, else the theme's.</summary>
+    /// <paramref name="font"/> names, else the theme's. <paramref name="reveal"/>, below 1, is how far in a tab opening
+    /// or closing is, which the painter shows (<see cref="TabFace.Reveal"/>).</summary>
     public TabResult Tab(string label, bool selected, bool closable = true, string? id = null, string? tooltip = null, bool draggable = false,
-        bool current = true, UiIcon? icon = null, string? font = null)
+        bool current = true, UiIcon? icon = null, string? font = null, float reveal = 1f)
     {
-        var tab = UiWidgets.Tab(_ui, _id, label, selected, closable, id, tooltip, draggable, current, icon, font);
+        var tab = UiWidgets.Tab(_ui, _id, label, selected, closable, id, tooltip, draggable, current, icon, font, reveal);
         _list.Add(new ListedTab(tab.Id, label, selected, icon, _ui.TestPathOf(tab.Id)));
         if (tab.Id != _picked)
             return tab;
@@ -221,7 +222,7 @@ public static partial class UiWidgets
     }
 
     internal static TabResult Tab(Ui ui, int stripId, string label, bool selected, bool closable, string? id, string? tooltip, bool draggable, bool current,
-        UiIcon? icon, string? font)
+        UiIcon? icon, string? font, float reveal)
     {
         var tab = Pressable(ui, ui.GetId(id ?? label), true, out var picked, out var tabRing, hand: false);
         var closeId = CloseButtonId(tab.Id);
@@ -236,7 +237,7 @@ public static partial class UiWidgets
         var hovered = tab.Hovered || ui.IsHovered(closeId);
         ui.Semantics(tab.Id, SemanticRole.Tab, label, selected ? SemanticStates.Selected : SemanticStates.None);
         var state = new TabState(tab.Id, selected, hovered, tabRing, close);
-        var face = new TabFace(label, current, icon, font);
+        var face = new TabFace(label, current, icon, font, Math.Clamp(reveal, 0f, 1f));
         var painter = ui.Theme.TabPainter;
         if (painter != null)
             painter(ui, state, face);
@@ -273,6 +274,7 @@ public static partial class UiWidgets
             Padding = new Spacing(theme.TabPaddingX, 0f, close != null ? theme.GapTight : theme.TabPaddingX, 0f),
             Gap = theme.GapTight,
             Background = state.Selected ? theme.TabActiveBackground : state.Hovered ? theme.TabHoverBackground : 0u,
+            Opacity = face.Reveal < 1f ? face.Reveal : null,
         }))
         {
             var marker = state.Selected ? face.Current ? theme.Accent : theme.BorderStrong : 0u;

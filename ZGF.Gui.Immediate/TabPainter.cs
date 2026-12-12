@@ -11,8 +11,9 @@ public readonly record struct TabState(int Id, bool Selected, bool Hovered, bool
 
 /// <summary>What a tab shows: <see cref="Label"/>, led by <see cref="Icon"/> when there is one, in the font
 /// <see cref="Font"/> names, else the theme's. A selected tab that is not <see cref="Current"/> is marked in a muted
-/// color instead of the accent.</summary>
-public readonly record struct TabFace(string Label, bool Current = true, UiIcon? Icon = null, string? Font = null);
+/// color instead of the accent. <see cref="Reveal"/> is how far in the tab is, from 0 to 1, as its strip's owner opens
+/// or closes it: a painter may grow it to its width or fade it in by it; 1 is the tab whole.</summary>
+public readonly record struct TabFace(string Label, bool Current = true, UiIcon? Icon = null, string? Font = null, float Reveal = 1f);
 
 /// <summary>Records a tab: its element, hit-testable as <see cref="TabState.Id"/>, its close button, when it has one,
 /// hit-testable as that button's id, and everything drawn in them.</summary>
