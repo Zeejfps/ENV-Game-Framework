@@ -43,6 +43,7 @@ public abstract partial class Ui
         public bool Horizontal;
         public bool ScrollsX;
         public bool ScrollsY;
+        public ScrollGutter Gutter;
         public float OffsetX;
         public float OffsetY;
         public float MaxX;
@@ -385,7 +386,8 @@ public abstract partial class Ui
     public Scope Scroll(int id, Box box = default) =>
         Scroll(id, box.Direction == Direction.Horizontal ? ScrollAxes.Horizontal : ScrollAxes.Vertical, box);
 
-    public Scope Scroll(string id, ScrollAxes axes, Box box = default, bool showBars = true) => Scroll(GetId(id), axes, box, showBars);
+    public Scope Scroll(string id, ScrollAxes axes, Box box = default, bool showBars = true, ScrollGutter gutter = ScrollGutter.WhileOverflowing) =>
+        Scroll(GetId(id), axes, box, showBars, gutter);
 
     internal static int HorizontalThumbId(int scrollId, ScrollAxes axes) => HashCode.Combine(scrollId, axes == ScrollAxes.Horizontal ? "thumb" : "thumbx");
 
@@ -397,8 +399,9 @@ public abstract partial class Ui
     /// that axis overflows. The wheel scrolls the innermost scroll under the pointer that can move
     /// that way, and a vertical wheel scrolls sideways only where nothing around can take it. Without
     /// <paramref name="showBars"/> it draws no bars and reserves no gutters, for content that shows
-    /// its overflow another way; the wheel and <see cref="ScrollTo"/> still move it.</summary>
-    public Scope Scroll(int id, ScrollAxes axes, Box box = default, bool showBars = true)
+    /// its overflow another way; the wheel and <see cref="ScrollTo"/> still move it. With
+    /// <see cref="ScrollGutter.Always"/> it keeps each bar's gutter whether that axis overflows or not.</summary>
+    public Scope Scroll(int id, ScrollAxes axes, Box box = default, bool showBars = true, ScrollGutter gutter = ScrollGutter.WhileOverflowing)
     {
         var state = GetState<ScrollState>(id);
         var horizontal = axes == ScrollAxes.Horizontal;
@@ -407,6 +410,7 @@ public abstract partial class Ui
         state.ScrollsY = axes != ScrollAxes.Horizontal;
         state.Parent = _openScrolls.Count > 0 ? _openScrolls.Peek().Id : 0;
         state.ShowsBars = showBars;
+        state.Gutter = gutter;
         state.InTopLayer = _block == InputBlock.None;
         if (state.InTopLayer && (_openScrolls.Count == 0 || !_openScrolls.Peek().State.InTopLayer))
             _topScrolls.Add(id);
@@ -569,8 +573,8 @@ public abstract partial class Ui
 
     private static Spacing WithGutters(Spacing padding, ScrollState state, ScrollBar bar) => padding with
     {
-        Right = padding.Right + Gutter(state.ShowsBars && state.ScrollsY && state.MaxY > 0f, bar),
-        Bottom = padding.Bottom + Gutter(state.ShowsBars && state.ScrollsX && state.MaxX > 0f, bar),
+        Right = padding.Right + Gutter(state.ShowsBars && state.ScrollsY && (state.MaxY > 0f || state.Gutter == ScrollGutter.Always), bar),
+        Bottom = padding.Bottom + Gutter(state.ShowsBars && state.ScrollsX && (state.MaxX > 0f || state.Gutter == ScrollGutter.Always), bar),
     };
 
     /// <summary>Opens a scope that ends every scope opened after it when it is disposed, then runs

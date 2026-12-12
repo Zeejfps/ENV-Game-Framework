@@ -126,7 +126,20 @@ public enum PopupSide
     End,
 }
 
-/// <summary>Which ways a <see cref="Ui.Scroll(int, ScrollAxes, Box)"/> scrolls.</summary>
+/// <summary>When a <see cref="Ui.Scroll(int, ScrollAxes, Box, bool, ScrollGutter)"/> keeps room for its bars beside its
+/// content.</summary>
+public enum ScrollGutter
+{
+    /// <summary>Only while the content overflows, so content that fits has the whole width.</summary>
+    WhileOverflowing,
+
+    /// <summary>Whether it overflows or not, so the content's width never changes as it starts or stops overflowing:
+    /// for content laid out by its width, such as rows that wrap, which would otherwise re-wrap as it grows past the
+    /// view.</summary>
+    Always,
+}
+
+/// <summary>Which ways a <see cref="Ui.Scroll(int, ScrollAxes, Box, bool, ScrollGutter)"/> scrolls.</summary>
 public enum ScrollAxes
 {
     Vertical,
