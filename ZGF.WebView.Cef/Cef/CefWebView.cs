@@ -20,6 +20,8 @@ internal sealed class CefWebView : IWebView
     private readonly WebViewSetup _setup;
 
     internal Func<string, string, bool>? AllowRequest { get; }
+
+    internal Func<string, string, WebResource?>? Serve { get; }
     private readonly CefWebViewClient _client;
     private readonly List<Action> _deferred = new();
 
@@ -52,6 +54,7 @@ internal sealed class CefWebView : IWebView
     {
         _setup = setup;
         AllowRequest = setup.AllowRequest;
+        Serve = setup.Serve;
         _host = host;
         _frames = frames;
         _options = options;

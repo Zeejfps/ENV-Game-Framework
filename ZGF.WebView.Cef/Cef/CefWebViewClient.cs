@@ -50,7 +50,7 @@ internal sealed class CefWebViewClient : CefClient
     // recover (bounded per navigation in CefWebView) instead of leaving a dead surface.
     private sealed class RequestHandler(CefWebView owner) : CefRequestHandler
     {
-        private readonly RequestGate? _gate = owner.AllowRequest == null ? null : new RequestGate(owner.AllowRequest);
+        private readonly RequestGate? _gate = owner.AllowRequest == null && owner.Serve == null ? null : new RequestGate(owner.AllowRequest, owner.Serve);
 
         protected override CefResourceRequestHandler? GetResourceRequestHandler(
             CefBrowser browser, CefFrame frame, CefRequest request, bool isNavigation,
@@ -66,13 +66,86 @@ internal sealed class CefWebViewClient : CefClient
         }
     }
 
-    // Runs on CEF's IO thread, not the UI thread, and sees the requests of every frame, cross-origin ones too.
-    private sealed class RequestGate(Func<string, string, bool> allow) : CefResourceRequestHandler
+    // Runs on CEF's IO thread, not the UI thread, and sees the requests of every frame, cross-origin ones too. CEF asks
+    // whether a request may go before it asks for a handler, so one refused is never served.
+    private sealed class RequestGate(Func<string, string, bool>? allow, Func<string, string, WebResource?>? serve) : CefResourceRequestHandler
     {
         protected override CefCookieAccessFilter? GetCookieAccessFilter(CefBrowser browser, CefFrame frame, CefRequest request) => null;
 
         protected override CefReturnValue OnBeforeResourceLoad(CefBrowser browser, CefFrame frame, CefRequest request, CefCallback callback) =>
-            allow(request.Method, request.Url) ? CefReturnValue.Continue : CefReturnValue.Cancel;
+            allow == null || allow(request.Method, request.Url) ? CefReturnValue.Continue : CefReturnValue.Cancel;
+
+        protected override CefResourceHandler? GetResourceHandler(CefBrowser browser, CefFrame frame, CefRequest request)
+        {
+            var resource = serve?.Invoke(request.Method, request.Url);
+            return resource == null ? null : new ServedResource(resource);
+        }
+    }
+
+    // A response the host gave whole: its headers at once, then its body as CEF reads it, on CEF's own threads.
+    private sealed class ServedResource(WebResource resource) : CefResourceHandler
+    {
+        private int _sent;
+
+        protected override bool Open(CefRequest request, out bool handleRequest, CefCallback callback)
+        {
+            handleRequest = true;
+            return true;
+        }
+
+        protected override void GetResponseHeaders(CefResponse response, out long responseLength, out string redirectUrl)
+        {
+            response.Status = resource.Status;
+            response.StatusText = resource.Status is >= 200 and < 300 ? "OK" : "";
+            var type = resource.ContentType;
+            var parameters = type.IndexOf(';');
+            response.MimeType = (parameters < 0 ? type : type[..parameters]).Trim();
+            var charset = parameters < 0 ? null : CharsetOf(type[(parameters + 1)..]);
+            if (charset != null)
+                response.Charset = charset;
+            foreach (var (name, value) in resource.Headers)
+                response.SetHeaderByName(name, value, overwrite: true);
+            responseLength = resource.Body.Length;
+            redirectUrl = null!;
+        }
+
+        private static string? CharsetOf(string parameters)
+        {
+            foreach (var parameter in parameters.Split(';'))
+            {
+                var pair = parameter.Split('=', 2);
+                if (pair.Length == 2 && pair[0].Trim().Equals("charset", StringComparison.OrdinalIgnoreCase))
+                    return pair[1].Trim().Trim('"');
+            }
+            return null;
+        }
+
+        protected override bool Skip(long bytesToSkip, out long bytesSkipped, CefResourceSkipCallback callback)
+        {
+            var skipped = (int)Math.Min(bytesToSkip, resource.Body.Length - _sent);
+            _sent += skipped;
+            bytesSkipped = skipped;
+            return skipped > 0;
+        }
+
+        protected override bool Read(Stream response, int bytesToRead, out int bytesRead, CefResourceReadCallback callback)
+        {
+            var left = resource.Body.Length - _sent;
+            if (left <= 0)
+            {
+                bytesRead = 0;
+                return false;
+            }
+            var count = Math.Min(left, bytesToRead);
+            response.Write(resource.Body.Span.Slice(_sent, count));
+            _sent += count;
+            bytesRead = count;
+            return true;
+        }
+
+        protected override void Cancel()
+        {
+        }
     }
 
     private sealed class LoadHandler(CefWebView owner) : CefLoadHandler

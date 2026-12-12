@@ -137,6 +137,28 @@ public sealed record WebViewSetup
     /// all through. Called off the UI thread, on the engine's own, which it holds up, so it must be quick and must not throw.
     /// </summary>
     public Func<string, string, bool>? AllowRequest { get; init; }
+
+    /// <summary>Asked of every request of every frame that <see cref="AllowRequest"/> let through, with its method and URL:
+    /// the answer to give it here, or null to let it go out. An answer is the whole response, so a page of an origin the
+    /// engine knows no server for (a scheme of the app's own, which the engine must have been told of as it started) can
+    /// be shown, and a page of any origin given headers of its own. Called off the UI thread, on the engine's own, which it
+    /// holds up, so it must be quick and must not throw.</summary>
+    public Func<string, string, WebResource?>? Serve { get; init; }
+}
+
+/// <summary>A response a web view's host gives a request itself (<see cref="WebViewSetup.Serve"/>): its status, its
+/// content type, its headers and its whole body.</summary>
+public sealed record WebResource
+{
+    public int Status { get; init; } = 200;
+
+    /// <summary>The body's type, as <c>text/html</c>; a <c>charset</c> parameter, if any, is the body's encoding.</summary>
+    public required string ContentType { get; init; }
+
+    public required ReadOnlyMemory<byte> Body { get; init; }
+
+    /// <summary>Further headers, by name; a name the engine sets itself (the content type and length) is ignored.</summary>
+    public IReadOnlyDictionary<string, string> Headers { get; init; } = new Dictionary<string, string>();
 }
 
 /// <summary>Receives a web view's painted frames on the UI thread. Each frame is valid only for the

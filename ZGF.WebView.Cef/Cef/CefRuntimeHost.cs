@@ -58,6 +58,11 @@ internal sealed class CefRuntimeHost : IDisposable
     {
         if (_state != CefState.NotStarted || _disposed)
             return;
+        foreach (var scheme in _options.Schemes)
+        {
+            if (!CustomSchemes.IsValid(scheme))
+                throw new ArgumentException($"'{scheme}' is not a scheme's name in lower case.", nameof(_options.Schemes));
+        }
 
         CefRuntime.Load(CefPaths.LibCefDir);
 
@@ -109,7 +114,7 @@ internal sealed class CefRuntimeHost : IDisposable
         Console.Error.WriteLine($"[zgf-cef] Chromium log: {logFile}");
         CefLog.Write($"initializing: libcef={CefPaths.LibCefDir}, helper={CefPaths.HelperExe}, resources={CefPaths.ResourcesDir}, locales={CefPaths.LocalesDir}");
         var mainArgs = new CefMainArgs(GetProcessArgs());
-        CefRuntime.Initialize(mainArgs, settings, new ZgfBrowserCefApp(this, _options.AutoplayWithoutGesture, _options.KeepOutOfKeychain), IntPtr.Zero);
+        CefRuntime.Initialize(mainArgs, settings, new ZgfBrowserCefApp(this, _options.AutoplayWithoutGesture, _options.KeepOutOfKeychain, _options.Schemes), IntPtr.Zero);
         // A context made inside Initialize, as it may be, has already set Ready.
         if (_state == CefState.NotStarted)
             _state = CefState.Starting;
@@ -293,15 +298,19 @@ internal sealed class ZgfBrowserCefApp : CefApp
     private readonly BrowserProcessHandler _handler;
     private readonly bool _autoplayWithoutGesture;
     private readonly bool _keepOutOfKeychain;
+    private readonly IReadOnlyList<string> _schemes;
 
-    public ZgfBrowserCefApp(CefRuntimeHost host, bool autoplayWithoutGesture, bool keepOutOfKeychain)
+    public ZgfBrowserCefApp(CefRuntimeHost host, bool autoplayWithoutGesture, bool keepOutOfKeychain, IReadOnlyList<string> schemes)
     {
-        _handler = new BrowserProcessHandler(host);
+        _handler = new BrowserProcessHandler(host, schemes);
         _autoplayWithoutGesture = autoplayWithoutGesture;
         _keepOutOfKeychain = keepOutOfKeychain;
+        _schemes = schemes;
     }
 
     protected override CefBrowserProcessHandler GetBrowserProcessHandler() => _handler;
+
+    protected override void OnRegisterCustomSchemes(CefSchemeRegistrar registrar) => CustomSchemes.Register(registrar, _schemes);
 
     protected override void OnBeforeCommandLineProcessing(string processType, CefCommandLine commandLine)
     {
@@ -341,10 +350,17 @@ internal sealed class ZgfBrowserCefApp : CefApp
         }
     }
 
-    private sealed class BrowserProcessHandler(CefRuntimeHost host) : CefBrowserProcessHandler
+    private sealed class BrowserProcessHandler(CefRuntimeHost host, IReadOnlyList<string> schemes) : CefBrowserProcessHandler
     {
         protected override void OnScheduleMessagePumpWork(long delayMs) =>
             host.ScheduleMessagePump(delayMs);
+
+        // Every process registers the same schemes, so each the browser starts is told them (ZgfCefRenderApp.SchemesSwitch).
+        protected override void OnBeforeChildProcessLaunch(CefCommandLine commandLine)
+        {
+            if (schemes.Count > 0)
+                commandLine.AppendSwitch(ZgfCefRenderApp.SchemesSwitch, string.Join(',', schemes));
+        }
 
         protected override void OnContextInitialized() => host.ContextInitialized();
     }

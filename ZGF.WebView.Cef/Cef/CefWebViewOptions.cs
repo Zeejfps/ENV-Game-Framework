@@ -30,4 +30,11 @@ public sealed record CefWebViewOptions
     /// rather than one it keeps there, so the user is never asked to let the app read Chromium's keychain item.
     /// Changes nothing elsewhere.</summary>
     public bool KeepOutOfKeychain { get; init; }
+
+    /// <summary>Schemes of the app's own (lower case letters, digits, <c>+</c>, <c>-</c> and <c>.</c>, starting with a
+    /// letter) that its pages may be at, as <c>app</c> for <c>app://example</c>: each is a standard, secure scheme, so an
+    /// address of it has an origin of its own and is a secure context, as <c>https</c> is, which <c>fetch</c> and CORS
+    /// work on. The engine knows of no server for one, so a view answers its requests itself
+    /// (<see cref="ZGF.Gui.WebViewSetup.Serve"/>). Fixed once the engine starts.</summary>
+    public IReadOnlyList<string> Schemes { get; init; } = [];
 }

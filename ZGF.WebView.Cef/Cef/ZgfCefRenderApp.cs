@@ -28,9 +28,22 @@ public sealed class ZgfCefRenderApp : CefApp
     /// (x, y, width, height).</summary>
     public const string FocusMessage = "zgf_focus";
 
+    /// <summary>The switch the browser process gives each process it starts, naming the app's own schemes
+    /// (<see cref="CustomSchemes"/>), comma-separated, as every process must register the same ones.</summary>
+    public const string SchemesSwitch = "zgf-schemes";
+
     private readonly ZgfRenderProcessHandler _renderProcessHandler = new();
+    private readonly IReadOnlyList<string> _schemes;
+
+    /// <summary>The render-process app, registering <paramref name="schemes"/>, the ones the browser process named.</summary>
+    public ZgfCefRenderApp(IReadOnlyList<string> schemes)
+    {
+        _schemes = schemes;
+    }
 
     protected override CefRenderProcessHandler GetRenderProcessHandler() => _renderProcessHandler;
+
+    protected override void OnRegisterCustomSchemes(CefSchemeRegistrar registrar) => CustomSchemes.Register(registrar, _schemes);
 
     private sealed class ZgfRenderProcessHandler : CefRenderProcessHandler
     {
@@ -151,4 +164,37 @@ public sealed class ZgfCefRenderApp : CefApp
             return true;
         }
     }
+}
+
+/// <summary>The app's own schemes, registered alike in every process, as CEF requires: standard, so an address has an origin
+/// of its own; secure, so its page is a secure context; and open to CORS and <c>fetch</c>, as <c>https</c> is.</summary>
+public static class CustomSchemes
+{
+    private const CefSchemeOptions Options =
+        CefSchemeOptions.Standard | CefSchemeOptions.Secure | CefSchemeOptions.CorsEnabled | CefSchemeOptions.FetchEnabled;
+
+    /// <summary>Registers each of <paramref name="schemes"/>.</summary>
+    public static void Register(CefSchemeRegistrar registrar, IReadOnlyList<string> schemes)
+    {
+        foreach (var scheme in schemes)
+            registrar.AddCustomScheme(scheme, Options);
+    }
+
+    /// <summary>Whether <paramref name="scheme"/> is a name a scheme can have, in lower case: a letter, then letters, digits,
+    /// <c>+</c>, <c>-</c> and <c>.</c>.</summary>
+    public static bool IsValid(string scheme)
+    {
+        if (scheme.Length == 0 || scheme[0] is < 'a' or > 'z')
+            return false;
+        foreach (var c in scheme)
+        {
+            if (c is not ((>= 'a' and <= 'z') or (>= '0' and <= '9') or '+' or '-' or '.'))
+                return false;
+        }
+        return true;
+    }
+
+    /// <summary>The schemes the switch's <paramref name="value"/> names; those that aren't valid names are left out.</summary>
+    public static IReadOnlyList<string> Parse(string? value) =>
+        string.IsNullOrEmpty(value) ? [] : value.Split(',').Where(IsValid).ToArray();
 }

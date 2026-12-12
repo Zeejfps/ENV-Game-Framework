@@ -16,8 +16,18 @@ CefRuntime.Load(LibCefDir(argv));
 if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && argv.Length > 0)
     argv = argv[1..];
 
-// No sandbox info: the helper runs CEF unsandboxed (--no-sandbox), and it is read only on Windows anyway.
-return CefRuntime.ExecuteProcess(new CefMainArgs(argv), new ZgfCefRenderApp(), IntPtr.Zero);
+// No sandbox info: the helper runs CEF unsandboxed (--no-sandbox), and it is read only on Windows anyway. The app's own
+// schemes come from the browser process, which names them on every process it starts, as each must register the same.
+return CefRuntime.ExecuteProcess(new CefMainArgs(argv), new ZgfCefRenderApp(CustomSchemes.Parse(SwitchValue(argv, ZgfCefRenderApp.SchemesSwitch))), IntPtr.Zero);
+
+static string? SwitchValue(string[] argv, string name)
+{
+    var prefix = "--" + name + "=";
+    foreach (var arg in argv)
+        if (arg.StartsWith(prefix, StringComparison.Ordinal))
+            return arg[prefix.Length..];
+    return null;
+}
 
 static string LibCefDir(string[] argv)
 {
