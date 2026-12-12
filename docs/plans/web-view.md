@@ -54,7 +54,10 @@ transparent pages, DevTools, Linux/macOS packaging.
   `SharedTexture` with `ICanvas.CreateOrUpdateSharedTextureImage`, which on the GL backend opens the
   handle on a D3D11 device on the GL adapter and copies it into a texture registered with GL through
   `WGL_NV_DX_interop2` (`ZGF.Gui.OpenGL/Windows/`). It draws through the normal image path with flipped
-  UVs. `CefPaintPath.Software` (or a canvas without support) falls back to `OnPaint`.
+  UVs. `CefPaintPath.Software` (or a canvas without support) falls back to `OnPaint`. A shared texture
+  opens only on the adapter it was made on, and on a machine with two GPUs Chromium's default adapter
+  need not be the GL context's, so an app passes `ICanvas.GpuAdapter` (read from `GL_DEVICE_LUID_EXT`) as
+  `CefWebViewOptions.GpuAdapter`, which launches the GPU process with `--use-adapter-luid=<high>,<low>`.
 
 Embeds a fully-interactive native web view into ZGF, rendered **off-screen into a texture**
 and drawn through the ordinary `ICanvas` image path so it composes with the rest of the UI

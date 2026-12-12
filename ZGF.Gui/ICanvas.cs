@@ -136,6 +136,10 @@ public interface ICanvas
     /// <paramref name="kind"/> on this canvas.</summary>
     bool SupportsSharedTextures(SharedTextureKind kind) => false;
 
+    /// <summary>The GPU this canvas draws on, on Windows, when its backend can tell; null otherwise. Whatever hands it
+    /// shared textures must make them on this adapter, as one made on another cannot be opened.</summary>
+    GpuAdapterLuid? GpuAdapter => null;
+
     /// <summary>
     /// Creates the image under <paramref name="imageId"/>, or replaces its contents (and size) if it
     /// already exists, by copying <paramref name="texture"/> on the GPU. The texture is only read during

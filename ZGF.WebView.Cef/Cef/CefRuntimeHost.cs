@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using Xilium.CefGlue;
+using ZGF.Gui;
 using ZGF.Observable;
 
 namespace ZGF.WebView.Cef;
@@ -114,7 +116,7 @@ internal sealed class CefRuntimeHost : IDisposable
         Console.Error.WriteLine($"[zgf-cef] Chromium log: {logFile}");
         CefLog.Write($"initializing: libcef={CefPaths.LibCefDir}, helper={CefPaths.HelperExe}, resources={CefPaths.ResourcesDir}, locales={CefPaths.LocalesDir}");
         var mainArgs = new CefMainArgs(GetProcessArgs());
-        CefRuntime.Initialize(mainArgs, settings, new ZgfBrowserCefApp(this, _options.AutoplayWithoutGesture, _options.KeepOutOfKeychain, _options.Schemes), IntPtr.Zero);
+        CefRuntime.Initialize(mainArgs, settings, new ZgfBrowserCefApp(this, _options.AutoplayWithoutGesture, _options.KeepOutOfKeychain, _options.Schemes, _options.GpuAdapter), IntPtr.Zero);
         // A context made inside Initialize, as it may be, has already set Ready.
         if (_state == CefState.NotStarted)
             _state = CefState.Starting;
@@ -300,9 +302,10 @@ internal sealed class ZgfBrowserCefApp : CefApp
     private readonly bool _keepOutOfKeychain;
     private readonly IReadOnlyList<string> _schemes;
 
-    public ZgfBrowserCefApp(CefRuntimeHost host, bool autoplayWithoutGesture, bool keepOutOfKeychain, IReadOnlyList<string> schemes)
+    public ZgfBrowserCefApp(CefRuntimeHost host, bool autoplayWithoutGesture, bool keepOutOfKeychain, IReadOnlyList<string> schemes,
+        GpuAdapterLuid? gpuAdapter)
     {
-        _handler = new BrowserProcessHandler(host, schemes);
+        _handler = new BrowserProcessHandler(host, schemes, gpuAdapter);
         _autoplayWithoutGesture = autoplayWithoutGesture;
         _keepOutOfKeychain = keepOutOfKeychain;
         _schemes = schemes;
@@ -350,7 +353,15 @@ internal sealed class ZgfBrowserCefApp : CefApp
         }
     }
 
-    private sealed class BrowserProcessHandler(CefRuntimeHost host, IReadOnlyList<string> schemes) : CefBrowserProcessHandler
+    /// <summary>The value of Chromium's <c>use-adapter-luid</c> switch, which its D3D11 display reads as two decimal
+    /// numbers, the high part (signed) and then the low.</summary>
+    internal static string AdapterLuidSwitchValue(GpuAdapterLuid adapter) =>
+        string.Create(CultureInfo.InvariantCulture, $"{adapter.HighPart},{adapter.LowPart}");
+
+    internal const string AdapterLuidSwitch = "use-adapter-luid";
+
+    private sealed class BrowserProcessHandler(CefRuntimeHost host, IReadOnlyList<string> schemes, GpuAdapterLuid? gpuAdapter)
+        : CefBrowserProcessHandler
     {
         protected override void OnScheduleMessagePumpWork(long delayMs) =>
             host.ScheduleMessagePump(delayMs);
@@ -360,6 +371,15 @@ internal sealed class ZgfBrowserCefApp : CefApp
         {
             if (schemes.Count > 0)
                 commandLine.AppendSwitch(ZgfCefRenderApp.SchemesSwitch, string.Join(',', schemes));
+
+            // The GPU process opens Windows' default adapter unless told one, and a page's frames, handed over as
+            // shared textures, open only on the adapter they were made on: with two GPUs the canvas may be on the other.
+            if (OperatingSystem.IsWindows() && gpuAdapter != null && commandLine.GetSwitchValue("type") == "gpu-process")
+            {
+                var value = AdapterLuidSwitchValue(gpuAdapter.Value);
+                commandLine.AppendSwitch(AdapterLuidSwitch, value);
+                CefLog.Write($"GPU process on the canvas's adapter: {AdapterLuidSwitch}={value}");
+            }
         }
 
         protected override void OnContextInitialized() => host.ContextInitialized();

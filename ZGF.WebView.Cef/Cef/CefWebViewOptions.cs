@@ -37,4 +37,9 @@ public sealed record CefWebViewOptions
     /// work on. The engine knows of no server for one, so a view answers its requests itself
     /// (<see cref="ZGF.Gui.WebViewSetup.Serve"/>). Fixed once the engine starts.</summary>
     public IReadOnlyList<string> Schemes { get; init; } = [];
+
+    /// <summary>The GPU Chromium draws pages on, on Windows: the canvas's (<see cref="ZGF.Gui.ICanvas.GpuAdapter"/>),
+    /// so the shared textures it hands over open there. Null leaves Chromium on Windows' default adapter, which on a
+    /// machine with two GPUs need not be the one the app's window is drawn on. Ignored elsewhere.</summary>
+    public ZGF.Gui.GpuAdapterLuid? GpuAdapter { get; init; }
 }

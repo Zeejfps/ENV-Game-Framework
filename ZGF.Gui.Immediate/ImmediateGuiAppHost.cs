@@ -264,6 +264,10 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
     /// Safe from any thread.</summary>
     public IUiDispatcher Dispatcher { get; }
 
+    /// <summary>The GPU the main window is drawn on, on Windows, when its backend can tell; null otherwise. Whatever
+    /// hands the app shared textures, as a web engine does, must make them there.</summary>
+    public GpuAdapterLuid? GpuAdapter => _render.MainCanvas.GpuAdapter;
+
     /// <summary>Writes the main window's next frame to <paramref name="path"/> as a PNG, where the render
     /// backend can read frames back; <paramref name="onComplete"/> runs once it has tried.</summary>
     public void RequestScreenshot(string path, Action? onComplete = null)

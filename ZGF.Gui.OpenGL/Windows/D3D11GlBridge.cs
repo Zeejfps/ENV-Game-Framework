@@ -163,8 +163,9 @@ internal sealed unsafe class D3D11GlBridge : IDisposable
         return new D3D11GlTexture(_wgl, _interopDevice, _home, texture, interopTexture, interopObject, glTexture, desc);
     }
 
-    // GL_EXT_memory_object reports the adapter the context runs on; without it, the default adapter.
-    private static ulong? ReadGlAdapterLuid(GetProcAddressDelegate getProcAddress)
+    /// <summary>The adapter the current GL context runs on, as GL_EXT_memory_object reports it; null when the driver
+    /// lacks the extension, where D3D11 takes the default adapter.</summary>
+    internal static ulong? ReadGlAdapterLuid(GetProcAddressDelegate getProcAddress)
     {
         var getUnsignedBytev = (delegate* unmanaged<uint, byte*, void>)getProcAddress("glGetUnsignedBytevEXT");
         if (getUnsignedBytev == null)

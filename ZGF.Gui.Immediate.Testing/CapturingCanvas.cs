@@ -124,6 +124,7 @@ internal sealed class CapturingCanvas(RenderedCanvasBase inner) : ICanvas
     public bool CreateOrUpdateRgbaImage(string imageId, int widthPx, int heightPx, ReadOnlySpan<byte> rgbaTopDown) =>
         ((ICanvas)inner).CreateOrUpdateRgbaImage(imageId, widthPx, heightPx, rgbaTopDown);
     public bool SupportsSharedTextures(SharedTextureKind kind) => ((ICanvas)inner).SupportsSharedTextures(kind);
+    public GpuAdapterLuid? GpuAdapter => ((ICanvas)inner).GpuAdapter;
     public bool CreateOrUpdateSharedTextureImage(string imageId, in SharedTexture texture) =>
         ((ICanvas)inner).CreateOrUpdateSharedTextureImage(imageId, texture);
     public bool HasImage(string imageId) => ((ICanvas)inner).HasImage(imageId);

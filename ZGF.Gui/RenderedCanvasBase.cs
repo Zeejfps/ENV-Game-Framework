@@ -1342,6 +1342,7 @@ public abstract class RenderedCanvasBase : ICanvas
     // contract as LoadImageFromFile: backends with an image manager forward to it.
     public virtual bool CreateOrUpdateRgbaImage(string imageId, int widthPx, int heightPx, ReadOnlySpan<byte> rgbaTopDown) => false;
     public virtual bool SupportsSharedTextures(SharedTextureKind kind) => false;
+    public virtual GpuAdapterLuid? GpuAdapter => null;
     public virtual bool CreateOrUpdateSharedTextureImage(string imageId, in SharedTexture texture) => false;
     public virtual bool HasImage(string imageId) => false;
     public virtual void RemoveImage(string imageId) { }

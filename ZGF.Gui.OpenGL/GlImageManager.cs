@@ -163,6 +163,31 @@ public sealed unsafe class GlImageManager : IDisposable
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
 
+    /// <summary>The adapter this manager's context runs on, on Windows, read once; null where GL cannot say.</summary>
+    public GpuAdapterLuid? GpuAdapter
+    {
+        get
+        {
+            _adapter ??= new AdapterRead(ReadAdapter());
+            return _adapter.Luid;
+        }
+    }
+
+    private AdapterRead? _adapter;
+
+    private sealed record AdapterRead(GpuAdapterLuid? Luid);
+
+    private GpuAdapterLuid? ReadAdapter()
+    {
+        if (_getProcAddress == null || !OperatingSystem.IsWindows() || _home.IsNone)
+            return null;
+        using var scope = WglContext.Enter(_home, "reading the GL adapter");
+        if (!scope.Entered)
+            return null;
+        var packed = D3D11GlBridge.ReadGlAdapterLuid(_getProcAddress);
+        return packed == null ? null : GpuAdapterLuid.FromPacked(packed.Value);
+    }
+
     /// <summary>
     /// Copies <paramref name="texture"/> into the image under <paramref name="imageId"/>, creating or
     /// resizing it as needed. Needs a context of this manager's share group current.
