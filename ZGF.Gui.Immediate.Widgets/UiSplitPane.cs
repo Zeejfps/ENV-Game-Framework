@@ -44,8 +44,9 @@ public readonly struct SplitPane : IDisposable
     public Ui.Scope First() => Pane(SplitSide.First);
 
     /// <summary>Records the divider — a <see cref="UiTheme.SeparatorWidth"/> line in a
-    /// <see cref="UiTheme.SplitterSize"/> strip, stronger while hovered and accented while dragged, grabbed across
-    /// <see cref="UiTheme.SplitterHitSize"/> — then opens the second pane, a clipped column.</summary>
+    /// <see cref="UiTheme.SplitterSize"/> strip, stronger while hovered and accented while dragged, or what the theme's
+    /// <see cref="UiTheme.SplitterPainter"/> draws there, grabbed across <see cref="UiTheme.SplitterHitSize"/> — then
+    /// opens the second pane, a clipped column.</summary>
     public Ui.Scope Second()
     {
         var theme = _ui.Theme;
@@ -61,14 +62,22 @@ public readonly struct SplitPane : IDisposable
         {
             if (reach > 0f)
                 HitArea(thickness + reach * 2f, reach);
-            _ui.Paint((color, line, _horizontal), static (p, s) =>
+            var painter = theme.SplitterPainter;
+            if (painter != null)
             {
-                var r = p.Rect;
-                if (s._horizontal)
-                    p.FillRect(new UiRect(r.X + MathF.Floor((r.Width - s.line) / 2), r.Y, s.line, r.Height), s.color);
-                else
-                    p.FillRect(new UiRect(r.X, r.Y + MathF.Floor((r.Height - s.line) / 2), r.Width, s.line), s.color);
-            });
+                painter(_ui, new SplitterState(_horizontal, _divider.Hovered, held));
+            }
+            else
+            {
+                _ui.Paint((color, line, _horizontal), static (p, s) =>
+                {
+                    var r = p.Rect;
+                    if (s._horizontal)
+                        p.FillRect(new UiRect(r.X + MathF.Floor((r.Width - s.line) / 2), r.Y, s.line, r.Height), s.color);
+                    else
+                        p.FillRect(new UiRect(r.X, r.Y + MathF.Floor((r.Height - s.line) / 2), r.Width, s.line), s.color);
+                });
+            }
         }
         return Pane(SplitSide.Second);
     }

@@ -43,3 +43,11 @@ public delegate void ButtonPainter(Ui ui, in ButtonState state, in ButtonFace fa
 
 /// <summary>Records an icon button as a <see cref="ButtonPainter"/> records a text button.</summary>
 public delegate void IconButtonPainter(Ui ui, in ButtonState state, in IconButtonFace face);
+
+/// <summary>How a split pane's divider stands this frame: across a row of panes (<see cref="Horizontal"/>) or a column,
+/// under the pointer, and held by a drag.</summary>
+public readonly record struct SplitterState(bool Horizontal, bool Hovered, bool Held);
+
+/// <summary>Records what a split pane's divider shows, inside its <see cref="UiTheme.SplitterSize"/> strip, in place of
+/// the stock line; the divider's grab area and dragging stay the framework's.</summary>
+public delegate void SplitterPainter(Ui ui, in SplitterState state);

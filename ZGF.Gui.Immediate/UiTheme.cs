@@ -291,6 +291,9 @@ public sealed partial record UiTheme
     /// anything up to <see cref="SplitterSize"/>, makes it the strip itself.</summary>
     public float? SplitterHitSize { get; init; }
 
+    /// <summary>Draws every split pane's divider in place of the stock line, which null keeps.</summary>
+    public SplitterPainter? SplitterPainter { get; init; }
+
     /// <summary>The painted thickness of a scroll thumb.</summary>
     public float ScrollBarWidth { get; init; } = 8f;
 
