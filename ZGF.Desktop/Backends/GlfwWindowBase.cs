@@ -175,6 +175,8 @@ public abstract class GlfwWindowBase : IWindow
 
     public void ResetPreedit() => _ime?.Reset();
 
+    public void SetTitle(string title) => GLFW.Glfw.SetWindowTitle(GlfwWindow, title);
+
     public void Show()
     {
         GLFW.Glfw.ShowWindow(GlfwWindow);

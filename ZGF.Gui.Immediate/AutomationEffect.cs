@@ -11,6 +11,9 @@ public abstract record AutomationEffect
     /// <summary><see cref="ImmediateGuiAppHost{TUiState}.HideWindow"/>.</summary>
     public sealed record WindowHidden : AutomationEffect;
 
+    /// <summary><see cref="ImmediateGuiAppHost{TUiState}.SetWindowTitle"/>.</summary>
+    public sealed record WindowTitled(string Title) : AutomationEffect;
+
     /// <summary><see cref="ImmediateGuiAppHost{TUiState}.FocusWindow"/>, or a frame's <see cref="Ui.BringWindowToFront"/>.</summary>
     public sealed record BroughtToFront : AutomationEffect;
 

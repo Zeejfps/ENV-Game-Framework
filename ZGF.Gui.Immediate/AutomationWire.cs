@@ -807,6 +807,10 @@ public static class AutomationWire
             case AutomationEffect.BroughtToFront:
                 w.WriteString("kind", "broughtToFront");
                 break;
+            case AutomationEffect.WindowTitled titled:
+                w.WriteString("kind", "windowTitled");
+                w.WriteString("title", titled.Title);
+                break;
             case AutomationEffect.WindowStateRequested state:
                 w.WriteString("kind", "windowStateRequested");
                 w.WriteString("state", state.State.ToString());
@@ -1035,6 +1039,7 @@ public static class AutomationWire
             "pointerLockChanged" => ["kind", "locked"],
             "fileOpened" or "fileRevealed" or "folderOpened" => ["kind", "path"],
             "urlOpened" => ["kind", "url"],
+            "windowTitled" => ["kind", "title"],
             "fileShared" => ["kind", "path", "title"],
             _ => ["kind"],
         };
@@ -1044,6 +1049,7 @@ public static class AutomationWire
             "windowShown" => new AutomationEffect.WindowShown(),
             "windowHidden" => new AutomationEffect.WindowHidden(),
             "broughtToFront" => new AutomationEffect.BroughtToFront(),
+            "windowTitled" => new AutomationEffect.WindowTitled(effect.Str("title")),
             "windowStateRequested" => new AutomationEffect.WindowStateRequested(ParseName<WindowState>(effect.Str("state"), "state")),
             "fullscreenRequested" => new AutomationEffect.FullscreenRequested(effect.Bool("fullscreen")),
             "pointerLockChanged" => new AutomationEffect.PointerLockChanged(effect.Bool("locked")),

@@ -113,6 +113,10 @@ internal sealed class FakeWindow : IWindow
     public void SetPreeditCursorRect(int x, int y, int width, int height) { }
     public void ResetPreedit() { }
 
+    public string? Title { get; private set; }
+
+    public void SetTitle(string title) => Title = title;
+
     public void Show() => IsVisible = true;
     public void Hide() => IsVisible = false;
     public void Focus() { IsFocused = true; OnFocusChanged?.Invoke(true); }

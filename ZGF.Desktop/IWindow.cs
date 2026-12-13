@@ -85,6 +85,9 @@ public interface IWindow : IDisposable
     // Discards any in-flight composition rather than committing it.
     void ResetPreedit();
 
+    // Names the window where the platform shows it: its title bar, the taskbar or dock, the window switcher.
+    void SetTitle(string title);
+
     void Show();
     void Hide();
     void Focus();

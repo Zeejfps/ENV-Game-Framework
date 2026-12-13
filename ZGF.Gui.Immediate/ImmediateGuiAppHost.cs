@@ -294,6 +294,19 @@ public sealed class ImmediateGuiAppHost<TUiState> : IPopupHost, IAutomatedHost, 
             _automation?.Shutdown();
     }
 
+    /// <summary>Names the main window <paramref name="title"/> from now on, in place of the
+    /// <see cref="StartupConfig.WindowTitle"/> it opened with: its title bar where the system draws one, the taskbar or
+    /// dock, and the window switcher. Call it on the UI thread.</summary>
+    public void SetWindowTitle(string title)
+    {
+        if (_automation != null)
+        {
+            _automation.Record(new AutomationEffect.WindowTitled(title));
+            return;
+        }
+        _window.SetTitle(title);
+    }
+
     /// <summary>Takes the window off the screen. The app keeps running, but no frame is drawn until
     /// <see cref="ShowWindow"/>, so nothing that waits for a frame runs, an <c>await</c> on the UI thread included;
     /// <see cref="Dispatcher"/> still does. Call it on the UI thread.</summary>
