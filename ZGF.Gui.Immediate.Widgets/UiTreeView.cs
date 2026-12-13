@@ -5,7 +5,8 @@ using ZGF.KeyboardModule;
 namespace ZGF.Gui.Immediate.Widgets;
 
 /// <summary>What a <see cref="UiWidgets.TreeView{TNode}"/> call did. <see cref="Node"/> is the
-/// selected node whenever a flag is set. <see cref="SelectionChanged"/> says the user picked it;
+/// selected node whenever a flag is set. <see cref="SelectionChanged"/> says the user picked it, or
+/// changed the nodes selected with it;
 /// <see cref="SelectionMoved"/> says the selection moved up to it, or cleared, because the node selected
 /// before is gone; <see cref="Toggled"/> says the user expanded or collapsed
 /// <see cref="ToggledNode"/>.</summary>
@@ -36,10 +37,15 @@ public static partial class UiWidgets
     /// while the tree holds focus and <see cref="UiTheme.SelectionInactive"/> otherwise; labels end
     /// in an ellipsis where the pane is too narrow, and a row's <see cref="TreeRow.Tooltip"/> shows
     /// while the pointer rests on it. The tree is a Tab stop.
+    /// With <paramref name="multiSelect"/>, a press with Ctrl (Cmd on macOS) adds its row to the
+    /// selection or takes it out, with Shift selects every row from the last one pressed; Shift with
+    /// the keys that move the selection does the same, and Ctrl+A selects every row showing. A
+    /// right-click on a row already selected keeps the others, and the menu is for them all
+    /// (<see cref="TreeViewState{TNode}.SelectedNodes"/>).
     /// </summary>
     public static TreeViewResult<TNode> TreeView<TNode>(
         this Ui ui, string id, IReadOnlyList<TNode> roots, ITreeModel<TNode> model, TreeViewState<TNode> state, Box box = default,
-        bool toggleOnActivate = true)
+        bool toggleOnActivate = true, bool multiSelect = false)
         where TNode : notnull
     {
         var theme = ui.Theme;
@@ -48,8 +54,8 @@ public static partial class UiWidgets
         state.Sync(roots, model);
         var selectionMoved = state.TakeSelectionMoved();
 
-        var before = state.SelectedIndex;
-        var selection = before;
+        var version = state.SelectionVersion;
+        var selection = state.SelectedIndex;
         var activated = false;
         var contextMenu = false;
         var toggled = default(TNode);
@@ -60,7 +66,8 @@ public static partial class UiWidgets
         var ring = focused && ui.FocusVisible;
         if (focused)
         {
-            TreeKeys(ui, state, model, ui.MeasureListPage(treeId, rowHeight), ref selection, ref activated, ref contextMenu, ref toggled, ref hasToggled);
+            TreeKeys(ui, state, model, ui.MeasureListPage(treeId, rowHeight), multiSelect, ref selection, ref activated, ref contextMenu, ref toggled,
+                ref hasToggled);
             if (contextMenu && selection >= 0 && ui.TryGetRect(RowId(treeId, state, state.Rows[selection].Node), out var row))
                 menuAt = new PointF(row.X + row.Height, row.Bottom);
         }
@@ -94,7 +101,8 @@ public static partial class UiWidgets
                 }
                 if (row.Pressed)
                 {
-                    selection = i;
+                    state.PickAt(i, multiSelect ? PickChange(ui.Input.Modifiers) : SelectionChange.Replace);
+                    selection = state.SelectedIndex;
                     ui.Focus(treeId, takesText: false);
                     if (row.DoubleClicked)
                     {
@@ -104,7 +112,11 @@ public static partial class UiWidgets
                 }
                 if (row.ClickedWith(PointerButton.Right))
                 {
-                    selection = i;
+                    if (multiSelect && state.IsSelected(flat.Node))
+                        state.FocusSelectedAt(i);
+                    else
+                        state.SelectAt(i);
+                    selection = state.SelectedIndex;
                     contextMenu = true;
                     menuAt = ui.Input.Pointer;
                     ui.Focus(treeId, takesText: false);
@@ -112,7 +124,8 @@ public static partial class UiWidgets
 
                 var content = model.Row(flat.Node);
                 var expanded = hasChildren && state.IsExpanded(flat.Node);
-                var selected = i == selection;
+                var selected = state.IsSelected(flat.Node);
+                var current = i == selection;
                 if (described != null)
                 {
                     ui.RecordTestPath(rowId, KeyPath(state, model, i), under: treeId);
@@ -129,7 +142,7 @@ public static partial class UiWidgets
                     Background = background,
                 }))
                 {
-                    if (selected && ring) ui.FocusRing(0f);
+                    if (current && ring) ui.FocusRing(0f);
                     using (ui.Box(hasChildren ? arrowId : 0, new Box { Width = theme.DisclosureWidth, Height = Sizing.Grow() }))
                     {
                         if (hasChildren)
@@ -153,8 +166,6 @@ public static partial class UiWidgets
             }
         }
 
-        if (selection != before && selection >= 0)
-            state.SelectAt(selection);
         if (toggle >= 0)
         {
             toggled = state.Rows[toggle].Node;
@@ -169,7 +180,9 @@ public static partial class UiWidgets
         if (described != null)
             DescribeRows(ui, state, described);
 
-        var picked = selection != before;
+        var picked = state.SelectionVersion != version;
+        if (picked)
+            ui.RequestUpdate();
         if (picked || selectionMoved)
             ui.ScrollRowIntoView(treeId, state.SelectedIndex);
         if (!picked && !selectionMoved && !activated && !contextMenu && !hasToggled)
@@ -274,7 +287,7 @@ public static partial class UiWidgets
     {
         foreach (var row in rows)
         {
-            var selected = state.TryGetSelected(out var picked) && state.Comparer.Equals(picked, row.Node);
+            var selected = state.IsSelected(row.Node);
             var expanded = row.HasChildren && state.IsExpanded(row.Node);
             ui.Semantics(row.Id, SemanticRole.TreeItem, row.Label, TreeRowStates(row.HasChildren, expanded, selected));
         }
@@ -292,14 +305,20 @@ public static partial class UiWidgets
         HashCode.Combine(treeId, state.Comparer.GetHashCode(node));
 
     private static void TreeKeys<TNode>(
-        Ui ui, TreeViewState<TNode> state, ITreeModel<TNode> model, int page,
+        Ui ui, TreeViewState<TNode> state, ITreeModel<TNode> model, int page, bool multiSelect,
         ref int selection, ref bool activated, ref bool contextMenu, ref TNode? toggled, ref bool hasToggled)
         where TNode : notnull
     {
         foreach (var stroke in ui.Input.Keys)
         {
             if (state.Rows.Count == 0) return;
-            TreeKey(state, model, page, stroke, ref selection, ref activated, ref contextMenu, ref toggled, ref hasToggled);
+            if (multiSelect && IsSelectAll(stroke))
+            {
+                state.SelectAllShown();
+                selection = state.SelectedIndex;
+                continue;
+            }
+            TreeKey(state, model, page, stroke, multiSelect, ref selection, ref activated, ref contextMenu, ref toggled, ref hasToggled);
         }
         if (state.Rows.Count == 0) return;
         // The d-pad moves as the arrow keys do, but a direction that does nothing here is left, so focus can leave
@@ -309,7 +328,7 @@ public static partial class UiWidgets
         while (i < strokes.Count)
         {
             var key = ArrowOf(strokes[i].Button);
-            if (key != null && TreeKey(state, model, page, new KeyStroke(key.Value, strokes[i].IsRepeat, KeyModifiers.None),
+            if (key != null && TreeKey(state, model, page, new KeyStroke(key.Value, strokes[i].IsRepeat, KeyModifiers.None), false,
                     ref selection, ref activated, ref contextMenu, ref toggled, ref hasToggled))
                 ui.Input.TakeGamepadAt(i);
             else
@@ -323,9 +342,10 @@ public static partial class UiWidgets
     }
 
     /// <summary>Acts on <paramref name="stroke"/> as the tree does on a key, with at least one row. Whether it did
-    /// anything: moved the selection, expanded or collapsed a row, or asked to activate or for a menu.</summary>
+    /// anything: moved the selection, expanded or collapsed a row, or asked to activate or for a menu. With
+    /// <paramref name="multiSelect"/>, Shift with a key that moves the selection selects every row from the anchor.</summary>
     private static bool TreeKey<TNode>(
-        TreeViewState<TNode> state, ITreeModel<TNode> model, int page, KeyStroke stroke,
+        TreeViewState<TNode> state, ITreeModel<TNode> model, int page, KeyStroke stroke, bool multiSelect,
         ref int selection, ref bool activated, ref bool contextMenu, ref TNode? toggled, ref bool hasToggled)
         where TNode : notnull
     {
@@ -337,9 +357,13 @@ public static partial class UiWidgets
                 selection = state.NodeRowNear(selection, selection < current ? -1 : 1);
             if (selection < 0)
                 selection = current;
-            if (selection != current)
+            if (selection == current)
+                return false;
+            if (multiSelect && (stroke.Modifiers & KeyModifiers.Shift) != 0)
+                state.ExtendTo(selection);
+            else
                 state.SelectAt(selection);
-            return selection != current;
+            return true;
         }
         if ((stroke.Modifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Super)) != 0) return false;
         var acted = false;

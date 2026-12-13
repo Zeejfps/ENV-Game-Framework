@@ -53,6 +53,7 @@ public sealed class TreeViewTests
         public readonly List<Node> Roots;
         public TreeViewResult<Node> Last;
         public bool ToggleOnActivate = true;
+        public bool MultiSelect;
         public readonly List<TreeViewResult<Node>> Results = new();
 
         public Tree(params Node[] roots)
@@ -65,7 +66,7 @@ public sealed class TreeViewTests
         private void Body(Ui ui)
         {
             using var screen = ui.Screen();
-            Last = ui.TreeView("tree", Roots, Model, State, toggleOnActivate: ToggleOnActivate);
+            Last = ui.TreeView("tree", Roots, Model, State, toggleOnActivate: ToggleOnActivate, multiSelect: MultiSelect);
             Results.Add(Last);
         }
 
@@ -75,8 +76,10 @@ public sealed class TreeViewTests
             return Last;
         }
 
-        public void Click(int row, float x = 200f, PointerButton button = PointerButton.Left) =>
-            Frames.Click(x, 16f + row * RowHeight + RowHeight / 2, button);
+        public void Click(int row, float x = 200f, PointerButton button = PointerButton.Left, KeyModifiers modifiers = KeyModifiers.None) =>
+            Frames.Click(x, 16f + row * RowHeight + RowHeight / 2, button, modifiers);
+
+        public string SelectedNames => string.Join(",", State.SelectedNodes.Select(n => n.Name));
 
         public void ClickArrow(int row, int depth) => Click(row, 28f + depth * 16f);
 
@@ -164,6 +167,105 @@ public sealed class TreeViewTests
         var icon = tree.Frames.Canvas.Texts.First(t => t.Inputs.Text == "#").Inputs.Style;
         Assert.Equal(0xFF00FF00u, icon.TextColor.Value);
         Assert.Equal("Icons", icon.FontFamily.Value);
+    }
+
+    [Fact]
+    public void Without_multi_select_a_press_with_ctrl_or_shift_selects_its_row_alone()
+    {
+        var tree = new Tree(Sample());
+        tree.Click(0);
+
+        tree.Click(2, modifiers: KeyModifiers.Control);
+        Assert.Equal("C", tree.SelectedNames);
+
+        tree.Click(1, modifiers: KeyModifiers.Shift);
+        Assert.Equal("B", tree.SelectedNames);
+    }
+
+    [Fact]
+    public void With_multi_select_ctrl_adds_and_takes_out_rows_and_shift_selects_a_range()
+    {
+        var tree = new Tree(new Node("A"), new Node("B"), new Node("C"), new Node("D")) { MultiSelect = true };
+        tree.Click(0);
+
+        tree.Click(2, modifiers: KeyModifiers.Control);
+        Assert.Equal("A,C", tree.SelectedNames);
+        Assert.Equal("C", tree.Selected);
+        Assert.Contains(tree.Results, r => r.SelectionChanged);
+
+        tree.Click(2, modifiers: KeyModifiers.Control);
+        Assert.Equal("A", tree.SelectedNames);
+        Assert.Equal("A", tree.Selected);
+
+        // The range runs from the row last pressed with Ctrl, even one taken out.
+        tree.Click(3, modifiers: KeyModifiers.Shift);
+        Assert.Equal("C,D", tree.SelectedNames);
+        Assert.Equal("D", tree.Selected);
+
+        tree.Click(0);
+        tree.Click(3, modifiers: KeyModifiers.Shift);
+        Assert.Equal("A,B,C,D", tree.SelectedNames);
+
+        tree.Click(1, modifiers: KeyModifiers.Shift);
+        Assert.Equal("A,B", tree.SelectedNames);
+
+        tree.Click(3);
+        Assert.Equal("D", tree.SelectedNames);
+    }
+
+    [Fact]
+    public void With_multi_select_shift_and_arrows_extend_and_ctrl_a_selects_every_row_showing()
+    {
+        var tree = new Tree(Sample()) { MultiSelect = true };
+        tree.Click(0);
+
+        tree.Key(KeyboardKey.DownArrow, KeyModifiers.Shift);
+        tree.Key(KeyboardKey.DownArrow, KeyModifiers.Shift);
+        Assert.Equal("A,B,C", tree.SelectedNames);
+
+        tree.Key(KeyboardKey.UpArrow);
+        Assert.Equal("B", tree.SelectedNames);
+
+        tree.Key(KeyboardKey.A, KeyModifiers.Control);
+        Assert.Equal(3, tree.State.SelectedCount);
+        Assert.Equal("B", tree.Selected);
+    }
+
+    [Fact]
+    public void A_right_click_on_a_selected_row_keeps_the_others_and_on_another_selects_it_alone()
+    {
+        var tree = new Tree(new Node("A"), new Node("B"), new Node("C")) { MultiSelect = true };
+        tree.Click(0);
+        tree.Click(1, modifiers: KeyModifiers.Control);
+
+        tree.Click(0, button: PointerButton.Right);
+        Assert.Equal("A,B", tree.SelectedNames);
+        Assert.Equal("A", tree.Selected);
+        Assert.Contains(tree.Results, r => r.ContextMenuRequested && r.Node!.Name == "A");
+
+        tree.Click(2, button: PointerButton.Right);
+        Assert.Equal("C", tree.SelectedNames);
+    }
+
+    [Fact]
+    public void Rows_added_to_the_selection_leave_it_as_they_stop_showing()
+    {
+        var tree = new Tree(Sample()) { MultiSelect = true };
+        tree.State.SetExpanded(tree.Roots[0], true);
+        tree.Frame();
+        tree.Click(0);
+        tree.Click(1, modifiers: KeyModifiers.Control);
+        tree.Click(3, modifiers: KeyModifiers.Control);
+        Assert.Equal("A,A1,B", tree.SelectedNames);
+
+        tree.ClickArrow(0, 0);
+        tree.Frame();
+        Assert.Equal("A,B", tree.SelectedNames);
+
+        tree.Roots.RemoveAt(0);
+        tree.State.Refresh();
+        tree.Frame();
+        Assert.DoesNotContain("A", tree.SelectedNames.Split(','));
     }
 
     [Fact]

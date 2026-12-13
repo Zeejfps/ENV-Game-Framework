@@ -57,7 +57,10 @@ public interface ITreeModel<TNode>
 
 /// <summary>
 /// A tree view's expansion, selection and scroll requests, owned by the app. Nodes are told apart
-/// by <see cref="Comparer"/>, so expansion follows a node wherever it moves. The visible rows are
+/// by <see cref="Comparer"/>, so expansion follows a node wherever it moves. The selection is one
+/// node, <see cref="Selected"/>, the one keys move from and a menu or activation is for; a tree
+/// drawn with <c>multiSelect</c> adds others to it (<see cref="SelectedNodes"/>), which are kept
+/// only while their rows show. The visible rows are
 /// flattened once and patched as nodes expand and collapse, so a frame costs only the rows in
 /// view however large the tree.
 /// </summary>
@@ -72,6 +75,7 @@ public sealed class TreeViewState<TNode> where TNode : notnull
 
     private readonly HashSet<TNode> _expanded;
     private readonly HashSet<TNode> _ancestors;
+    private readonly HashSet<TNode> _others;
     private readonly List<FlatRow> _scratch = new();
     private object? _roots;
     private int _rootCount;
@@ -85,12 +89,16 @@ public sealed class TreeViewState<TNode> where TNode : notnull
     private bool _hasScrollNode;
     private bool _selectionMoved;
     private bool _revealing;
+    private TNode? _anchor;
+    private bool _hasAnchor;
+    private int _selectionVersion;
 
     public TreeViewState(IEqualityComparer<TNode>? comparer = null)
     {
         Comparer = comparer ?? EqualityComparer<TNode>.Default;
         _expanded = new HashSet<TNode>(Comparer);
         _ancestors = new HashSet<TNode>(Comparer);
+        _others = new HashSet<TNode>(Comparer);
     }
 
     public IEqualityComparer<TNode> Comparer { get; }
@@ -111,6 +119,39 @@ public sealed class TreeViewState<TNode> where TNode : notnull
         node = Selected!;
         return true;
     }
+
+    /// <summary>How many nodes are selected: <see cref="Selected"/> and those added to it.</summary>
+    public int SelectedCount => HasSelection ? 1 + _others.Count : 0;
+
+    /// <summary>Whether <paramref name="node"/> is <see cref="Selected"/> or one added to it.</summary>
+    public bool IsSelected(TNode node) =>
+        HasSelection && (Comparer.Equals(Selected!, node) || _others.Contains(node));
+
+    /// <summary>Every node selected, in the order their rows show; <see cref="Selected"/> last when
+    /// it is hidden under a collapsed parent.</summary>
+    public List<TNode> SelectedNodes
+    {
+        get
+        {
+            var nodes = new List<TNode>(SelectedCount);
+            if (!HasSelection)
+                return nodes;
+            var shown = false;
+            foreach (var row in Rows)
+            {
+                if (row.IsPlaceholder || !IsSelected(row.Node))
+                    continue;
+                nodes.Add(row.Node);
+                shown |= Comparer.Equals(row.Node, Selected!);
+            }
+            if (!shown)
+                nodes.Add(Selected!);
+            return nodes;
+        }
+    }
+
+    /// <summary>Changes each time the nodes selected change, to tell whether they did over a call.</summary>
+    internal int SelectionVersion => _selectionVersion;
 
     /// <summary>How many rows are showing, as of the last frame.</summary>
     public int VisibleCount => Rows.Count;
@@ -138,8 +179,7 @@ public sealed class TreeViewState<TNode> where TNode : notnull
     /// <see cref="TreeViewResult{TNode}.SelectionMoved"/>.</summary>
     public void Select(TNode node, bool scrollIntoView = true)
     {
-        Selected = node;
-        HasSelection = true;
+        SelectOnly(node);
         _selectedIndex = -1;
         _selectionMissingAt = -1;
         _revealing = false;
@@ -149,8 +189,13 @@ public sealed class TreeViewState<TNode> where TNode : notnull
 
     public void ClearSelection()
     {
+        if (HasSelection)
+            _selectionVersion++;
         Selected = default;
         HasSelection = false;
+        _others.Clear();
+        _hasAnchor = false;
+        _anchor = default;
         _selectedIndex = -1;
         _selectionMissingAt = -1;
         _revealing = false;
@@ -214,6 +259,7 @@ public sealed class TreeViewState<TNode> where TNode : notnull
         Append(Rows, roots, 0, model);
         RowsChanged();
         EndRevealOnceShown();
+        KeepOthersShown();
 
         if (shown < 0 || !TryGetSelected(out var selected)) return;
         _selectedIndex = -1;
@@ -296,11 +342,172 @@ public sealed class TreeViewState<TNode> where TNode : notnull
     {
         if (Rows[index].IsPlaceholder)
             return;
-        Selected = Rows[index].Node;
+        SelectOnly(Rows[index].Node);
+        _selectedIndex = index;
+        _selectionMissingAt = -1;
+        _revealing = false;
+    }
+
+    /// <summary>Selects the node of the row at <paramref name="index"/> as <paramref name="change"/> says: alone; in or out
+    /// of the selection, which keeps at least one node; or with every row from the anchor to it. Nothing for a placeholder
+    /// row.</summary>
+    internal void PickAt(int index, SelectionChange change)
+    {
+        if (Rows[index].IsPlaceholder)
+            return;
+        switch (change)
+        {
+            case SelectionChange.Toggle:
+                ToggleAt(index);
+                break;
+            case SelectionChange.Extend:
+                ExtendTo(index);
+                break;
+            default:
+                SelectAt(index);
+                break;
+        }
+    }
+
+    /// <summary>Makes the node of the row at <paramref name="index"/>, already selected, the one keys move from and a
+    /// menu is for, the others staying selected.</summary>
+    internal void FocusSelectedAt(int index)
+    {
+        var node = Rows[index].Node;
+        if (!_others.Remove(node))
+            return;
+        _others.Add(Selected!);
+        Selected = node;
+        _selectedIndex = index;
+        _selectionMissingAt = -1;
+        SetAnchor(node);
+    }
+
+    /// <summary>Selects every row showing a node, keeping <see cref="Selected"/> where it is, else the first.</summary>
+    internal void SelectAllShown()
+    {
+        var first = NodeRowNear(0, 1);
+        if (first < 0)
+            return;
+        if (!HasSelection || SelectedIndex < 0)
+            SelectAt(first);
+        foreach (var row in Rows)
+        {
+            if (!row.IsPlaceholder && !Comparer.Equals(row.Node, Selected!) && _others.Add(row.Node))
+                _selectionVersion++;
+        }
+    }
+
+    private void ToggleAt(int index)
+    {
+        var node = Rows[index].Node;
+        if (!HasSelection)
+        {
+            SelectAt(index);
+            return;
+        }
+        if (_others.Remove(node))
+        {
+            _selectionVersion++;
+            SetAnchor(node);
+            return;
+        }
+        if (!Comparer.Equals(node, Selected!))
+        {
+            _others.Add(Selected!);
+            Selected = node;
+            _selectedIndex = index;
+            _selectionMissingAt = -1;
+            _selectionVersion++;
+            SetAnchor(node);
+            return;
+        }
+        // The node keys move from is taken out: the nearest other selected row takes its place.
+        var nearest = NearestOther(index);
+        if (nearest < 0)
+            return;
+        _others.Remove(Rows[nearest].Node);
+        Selected = Rows[nearest].Node;
+        _selectedIndex = nearest;
+        _selectionMissingAt = -1;
+        _selectionVersion++;
+        SetAnchor(node);
+    }
+
+    /// <summary>Selects every row from the anchor to the row at <paramref name="index"/>, which becomes
+    /// <see cref="Selected"/>; with no anchor showing, that row alone.</summary>
+    internal void ExtendTo(int index)
+    {
+        var from = _hasAnchor ? IndexOf(_anchor!) : -1;
+        if (from < 0)
+        {
+            SelectAt(index);
+            return;
+        }
+        var node = Rows[index].Node;
+        Selected = node;
         HasSelection = true;
         _selectedIndex = index;
         _selectionMissingAt = -1;
         _revealing = false;
+        _others.Clear();
+        for (var i = Math.Min(from, index); i <= Math.Max(from, index); i++)
+        {
+            if (i != index && !Rows[i].IsPlaceholder)
+                _others.Add(Rows[i].Node);
+        }
+        _selectionVersion++;
+    }
+
+    /// <summary>The row of the selected node nearest <paramref name="index"/> other than
+    /// <see cref="Selected"/>; -1 when none shows.</summary>
+    private int NearestOther(int index)
+    {
+        for (var distance = 1; index - distance >= 0 || index + distance < Rows.Count; distance++)
+        {
+            if (IsOtherAt(index + distance))
+                return index + distance;
+            if (IsOtherAt(index - distance))
+                return index - distance;
+        }
+        return -1;
+    }
+
+    private bool IsOtherAt(int index) =>
+        index >= 0 && index < Rows.Count && !Rows[index].IsPlaceholder && _others.Contains(Rows[index].Node);
+
+    /// <summary>Selects <paramref name="node"/> alone and runs ranges from it.</summary>
+    private void SelectOnly(TNode node)
+    {
+        if (!HasSelection || _others.Count > 0 || !Comparer.Equals(Selected!, node))
+            _selectionVersion++;
+        Selected = node;
+        HasSelection = true;
+        _others.Clear();
+        SetAnchor(node);
+    }
+
+    private void SetAnchor(TNode node)
+    {
+        _anchor = node;
+        _hasAnchor = true;
+    }
+
+    /// <summary>Forgets the nodes added to the selection whose rows no longer show.</summary>
+    private void KeepOthersShown()
+    {
+        if (_others.Count == 0)
+            return;
+        var shown = new HashSet<TNode>(Comparer);
+        foreach (var row in Rows)
+        {
+            if (!row.IsPlaceholder && _others.Contains(row.Node))
+                shown.Add(row.Node);
+        }
+        if (shown.Count == _others.Count)
+            return;
+        _others.IntersectWith(shown);
+        _selectionVersion++;
     }
 
     /// <summary>The row of the node <see cref="ScrollIntoView"/> asked for, once, when it shows; else -1.</summary>
@@ -357,6 +564,14 @@ public sealed class TreeViewState<TNode> where TNode : notnull
         var end = index + 1;
         while (end < Rows.Count && Rows[end].Depth > row.Depth)
             end++;
+        if (_others.Count > 0)
+        {
+            for (var i = index + 1; i < end; i++)
+            {
+                if (!Rows[i].IsPlaceholder && _others.Remove(Rows[i].Node))
+                    _selectionVersion++;
+            }
+        }
         Rows.RemoveRange(index + 1, end - index - 1);
         RowsChanged();
 
