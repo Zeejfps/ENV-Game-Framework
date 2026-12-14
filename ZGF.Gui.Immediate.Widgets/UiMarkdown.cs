@@ -503,12 +503,13 @@ public static partial class UiWidgets
             var theme = ui.Theme;
             var scrollId = ui.GetId(HashCode.Combine(MarkdownScrollSalt, table.Header.Count > 0 ? table.Header[0] : -1));
             using (ui.Scroll(scrollId, ScrollAxes.Horizontal, new Box { Gap = 0f, AlignY = Align.Start, Padding = RoomForBar(scrollId) }))
-            using (ui.Row(new Box { Gap = 0f, BorderColor = theme.Border, BorderWidth = theme.BorderWidth }))
+            // Fit, not a row's or column's default Grow, which squeezes the columns into the view rather than scrolling.
+            using (ui.Row(new Box { Width = Sizing.Fit(), Gap = 0f, BorderColor = theme.Border, BorderWidth = theme.BorderWidth }))
             {
                 for (var column = 0; column < table.Columns.Count; column++)
                 {
                     var align = AlignOf(table.Columns[column]);
-                    using (ui.Column(new Box { Gap = 0f }))
+                    using (ui.Column(new Box { Width = Sizing.Fit(), Gap = 0f }))
                     {
                         Cell(CellOf(table.Header, column), align, theme.Surface);
                         foreach (var row in table.Rows)

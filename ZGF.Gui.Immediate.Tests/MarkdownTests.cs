@@ -467,6 +467,20 @@ public sealed class MarkdownTests
     }
 
     [Fact]
+    public void A_table_wider_than_the_view_keeps_each_column_as_wide_as_its_text()
+    {
+        var wide = string.Concat(Enumerable.Repeat("word ", 30)).TrimEnd();
+        var frames = new MarkdownView($"| Funnel | Steps |\n|---|---|\n| First race | {wide} |", width: 300f).Frames.Frame();
+
+        var funnel = frames.TextRect("Funnel");
+        var first = frames.TextRect("First race");
+        var steps = frames.TextRect("Steps");
+
+        Assert.True(steps.X >= first.X + first.Width, $"Steps at {steps.X}, First race ends at {first.X + first.Width}");
+        Assert.True(steps.X >= funnel.X + funnel.Width);
+    }
+
+    [Fact]
     public void A_click_on_a_link_returns_its_url()
     {
         var view = new MarkdownView("see [the docs](https://example.com/docs) now");
