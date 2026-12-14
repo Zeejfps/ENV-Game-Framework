@@ -9,13 +9,20 @@ namespace ZGF.Gui.Immediate.Widgets;
 /// which leaves italic text upright; the icons of a code block's button that copies its code,
 /// which is left out without <see cref="CopyIcon"/>, and of the moment after it did; and whether code
 /// blocks are <see cref="InsetCode"/>: sunk into what is around them, on the field colour and with no
-/// border, for markdown shown on a panel already, where a bordered panel would nest in it.</summary>
+/// border, for markdown shown on a panel already, where a bordered panel would nest in it; and the
+/// <see cref="Menu"/> a right-click on its text opens, left out without one.</summary>
 public readonly record struct MarkdownLook(
     string? CodeFamily = null,
     string? ItalicFamily = null,
     IconGlyph? CopyIcon = null,
     IconGlyph? CopiedIcon = null,
-    bool InsetCode = false);
+    bool InsetCode = false,
+    MarkdownMenu? Menu = null);
+
+/// <summary>The words of the menu a right-click on <see cref="UiWidgets.Markdown"/>'s text opens, the selection kept
+/// while it shows: Copy, which copies what is selected as Ctrl+C does, its formatting as HTML beside its plain text; Copy
+/// without formatting, its plain text alone; both off with nothing selected; and Select all.</summary>
+public sealed record MarkdownMenu(string Copy, string CopyPlain, string SelectAll);
 
 public static partial class UiWidgets
 {
@@ -26,6 +33,12 @@ public static partial class UiWidgets
     private const int MarkdownFocusSalt = 0x4D444643;
     private const int MarkdownLeafSalt = 0x4D444C46;
     private const int MarkdownScrollSalt = 0x4D445343;
+    private const int MarkdownMenuSalt = 0x4D444D4E;
+
+    /// <summary>The keys the menu's items name, which the text takes while it holds focus.</summary>
+    private static readonly Shortcut CopyShortcut = Shortcut.Command(KeyboardKey.C);
+    private static readonly Shortcut CopyPlainShortcut = Shortcut.Command(KeyboardKey.C, ShortcutModifiers.Shift);
+    private static readonly Shortcut SelectAllShortcut = Shortcut.Command(KeyboardKey.A);
     private const float QuoteBarWidth = 3f;
     private const double CopiedSeconds = 1.5;
 
@@ -64,6 +77,7 @@ public static partial class UiWidgets
         using (ui.Column(new Box { Width = Sizing.Grow(), Gap = ui.Theme.Gap }))
             drawing.Blocks(state.Shown);
         drawing.FollowDrag();
+        drawing.Menu();
         return drawing.Clicked;
     }
 
@@ -79,6 +93,18 @@ public static partial class UiWidgets
         public ShownBlock[] Shown { get; private set; } = [];
         public List<MarkdownLeaf> Leaves { get; } = [];
         public MarkdownSelection Selection { get; } = new();
+
+        /// <summary>What was selected as the menu last opened, as text and as HTML, which its Copy copies; null with
+        /// nothing selected.</summary>
+        public (string Text, string Html)? MenuCopies;
+
+        /// <summary>Whether the menu showed open as last drawn, or is opening, while which the selection stays though
+        /// focus has gone to the menu.</summary>
+        public bool MenuOpen;
+
+        /// <summary>Whether the menu's Select all was chosen, which selects once the menu has closed, as it gives focus
+        /// back as it closes.</summary>
+        public bool SelectAllAsked;
 
         /// <summary>The code block whose code was last copied, and when.</summary>
         public int CopiedLeaf = -1;
@@ -127,6 +153,7 @@ public static partial class UiWidgets
         private readonly int _focusId = ui.GetId(MarkdownFocusSalt);
         private bool _held;
         private bool _pressed;
+        private bool _menuAsked;
 
         public RichTextClick Clicked { get; private set; }
 
@@ -136,13 +163,14 @@ public static partial class UiWidgets
 
         private int LeafId(int leaf) => ui.GetId(HashCode.Combine(MarkdownLeafSalt, leaf));
 
-        /// <summary>Clears the selection once something else took focus, and while it holds focus takes
-        /// Ctrl+C, which copies the selection, and Ctrl+A, which selects everything.</summary>
+        /// <summary>Clears the selection once something else took focus (but its own menu), and while it holds focus
+        /// takes Ctrl+C, which copies the selection, Ctrl+Shift+C, which copies its plain text alone, and Ctrl+A,
+        /// which selects everything.</summary>
         public void FollowFocus()
         {
             if (!ui.HasFocus(_focusId))
             {
-                if (Selection.HasSelection)
+                if (Selection.HasSelection && !state.MenuOpen)
                     Selection.Clear();
                 return;
             }
@@ -163,6 +191,9 @@ public static partial class UiWidgets
                 return false;
             switch (stroke.Key)
             {
+                case KeyboardKey.C when Selection.HasSelection && (stroke.Modifiers & KeyModifiers.Shift) != 0:
+                    ui.ClipboardText = Selection.Of(Leaves);
+                    return true;
                 case KeyboardKey.C when Selection.HasSelection:
                     ui.SetClipboardHtml(MarkdownHtml.Of(Leaves, Selection), Selection.Of(Leaves));
                     return true;
@@ -171,6 +202,45 @@ public static partial class UiWidgets
                     return true;
                 default:
                     return false;
+            }
+        }
+
+        /// <summary>The menu a right-click on the text opens, where the look has one, the selection kept while it shows:
+        /// Copy and Copy without formatting, what was selected as it opened; and Select all, which, once the menu has
+        /// closed, selects everything and gives the text focus, so Ctrl+C copies it after.</summary>
+        public void Menu()
+        {
+            if (look.Menu == null)
+                return;
+            var menuId = ui.GetId(MarkdownMenuSalt);
+            if (_menuAsked)
+            {
+                state.MenuCopies = Selection.HasSelection ? (Selection.Of(Leaves), MarkdownHtml.Of(Leaves, Selection)) : null;
+                ui.OpenContextMenu(menuId, ui.Input.Pointer);
+            }
+
+            using var menu = ui.ContextMenu(menuId);
+            state.MenuOpen = menu.IsOpen || _menuAsked;
+            if (!menu.IsOpen)
+            {
+                if (state.SelectAllAsked)
+                {
+                    state.SelectAllAsked = false;
+                    Selection.SelectAll(Leaves);
+                    ui.Focus(_focusId, takesText: false);
+                    ui.RequestUpdate();
+                }
+                return;
+            }
+            var copies = state.MenuCopies;
+            if (ui.MenuItem(look.Menu.Copy, CopyShortcut, enabled: copies != null, id: "copy") && copies != null)
+                ui.SetClipboardHtml(copies.Value.Html, copies.Value.Text);
+            if (ui.MenuItem(look.Menu.CopyPlain, CopyPlainShortcut, enabled: copies != null, id: "copy-plain") && copies != null)
+                ui.ClipboardText = copies.Value.Text;
+            if (ui.MenuItem(look.Menu.SelectAll, SelectAllShortcut, id: "select-all"))
+            {
+                state.SelectAllAsked = true;
+                ui.RequestUpdate();
             }
         }
 
@@ -268,6 +338,8 @@ public static partial class UiWidgets
             var i = ui.Interact(id);
             if (i.Held)
                 _held = true;
+            if (look.Menu != null && i.ClickedWith(PointerButton.Right))
+                _menuAsked = true;
             if (!i.Pressed || PositionIn(leaf) is not { } at)
                 return;
             _pressed = true;

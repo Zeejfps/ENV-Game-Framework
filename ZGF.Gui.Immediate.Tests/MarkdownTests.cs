@@ -31,6 +31,7 @@ public sealed class MarkdownTests
         public float Width { get; }
         public bool Plain { get; }
         public bool FocusElsewhere { get; set; }
+        public MarkdownLook Shown { get; set; } = Look;
         public UiFrames Frames { get; }
         public RichTextClick Clicked { get; private set; }
 
@@ -45,7 +46,7 @@ public sealed class MarkdownTests
                     ui.SelectableParagraph("md", Text);
                     return;
                 }
-                var click = ui.Markdown("md", Text, Look);
+                var click = ui.Markdown("md", Text, Shown);
                 if (click.Link != null)
                     Clicked = click;
             }
@@ -81,6 +82,75 @@ public sealed class MarkdownTests
 
         Assert.Equal("first paragraph\nsecond", Copy(frames));
         Assert.Equal(2, highlighted);
+    }
+
+    [Fact]
+    public void A_right_click_opens_the_menu_whose_Copy_copies_what_was_selected()
+    {
+        var view = new MarkdownView("first **paragraph**\n\nsecond one") { Shown = Look with { Menu = new MarkdownMenu("Copy", "Copy without formatting", "Select all") } };
+        var frames = view.Frames.Frame();
+        frames.Drag(At(frames, "first ", 0), At(frames, "first ", 5)).Release().Frame();
+
+        frames.Click(At(frames, "first ", 2).X, At(frames, "first ", 2).Y, PointerButton.Right).Frame(2);
+        frames.Clipboard.Text = null;
+        Assert.True(SelectionRects(frames) > 0);
+        frames.ClickOn(Selector.OfRole(SemanticRole.MenuItem, "Copy")).Frame();
+
+        Assert.Equal("first", frames.Clipboard.Text);
+        Assert.NotNull(frames.Clipboard.Html);
+        Assert.True(SelectionRects(frames) > 0);
+    }
+
+    [Fact]
+    public void The_menus_Copy_without_formatting_copies_the_plain_text_alone()
+    {
+        var view = new MarkdownView("**bold** words") { Shown = Look with { Menu = new MarkdownMenu("Copy", "Copy without formatting", "Select all") } };
+        var frames = view.Frames.Frame();
+        frames.Drag(At(frames, "bold", 0), At(frames, " words", 6)).Release().Frame();
+
+        frames.Click(At(frames, "bold", 1).X, At(frames, "bold", 1).Y, PointerButton.Right).Frame(2);
+        frames.Clipboard.Text = null;
+        frames.Clipboard.Html = null;
+        frames.ClickOn(Selector.OfRole(SemanticRole.MenuItem, "Copy without formatting")).Frame();
+
+        Assert.Equal("bold words", frames.Clipboard.Text);
+        Assert.Null(frames.Clipboard.Html);
+    }
+
+    [Fact]
+    public void The_menus_Copy_is_off_with_nothing_selected_and_Select_all_selects_everything()
+    {
+        var view = new MarkdownView("first **paragraph**\n\nsecond one") { Shown = Look with { Menu = new MarkdownMenu("Copy", "Copy without formatting", "Select all") } };
+        var frames = view.Frames.Frame();
+
+        frames.Click(At(frames, "second one", 2).X, At(frames, "second one", 2).Y, PointerButton.Right).Frame(2);
+        Assert.Equal(SemanticStates.Disabled, frames.Find(Selector.OfRole(SemanticRole.MenuItem, "Copy")).States & SemanticStates.Disabled);
+        frames.ClickOn(Selector.OfRole(SemanticRole.MenuItem, "Select all")).Frame();
+
+        Assert.Equal("first paragraph\nsecond one", Copy(frames));
+    }
+
+    [Fact]
+    public void Ctrl_Shift_C_copies_the_plain_text_alone()
+    {
+        var frames = new MarkdownView("**bold** words").Frames.Frame();
+        frames.Drag(At(frames, "bold", 0), At(frames, " words", 6)).Release().Frame();
+        frames.Clipboard.Html = "stale";
+
+        frames.Key(KeyboardKey.C, KeyModifiers.Control | KeyModifiers.Shift).Frame();
+
+        Assert.Equal("bold words", frames.Clipboard.Text);
+        Assert.Null(frames.Clipboard.Html);
+    }
+
+    [Fact]
+    public void Without_a_menu_a_right_click_opens_none()
+    {
+        var frames = new MarkdownView("first paragraph").Frames.Frame();
+
+        frames.Click(At(frames, "first paragraph", 2).X, At(frames, "first paragraph", 2).Y, PointerButton.Right).Frame(2);
+
+        Assert.DoesNotContain(frames.Snapshot().ToString().Split('\n'), line => line.TrimStart().StartsWith("menuitem", StringComparison.Ordinal));
     }
 
     [Fact]
