@@ -497,23 +497,37 @@ public static partial class UiWidgets
         }
 
         /// <summary>The table column by column, each as wide as its widest cell and each cell one row
-        /// tall, so the rows line up across columns; scrolled sideways when wider than the view.</summary>
+        /// tall, so the rows line up across columns; inside a border, a rule between each two columns
+        /// and each two rows; scrolled sideways when wider than the view.</summary>
         private void Table(ShownBlock.Table table)
         {
             var theme = ui.Theme;
             var scrollId = ui.GetId(HashCode.Combine(MarkdownScrollSalt, table.Header.Count > 0 ? table.Header[0] : -1));
             using (ui.Scroll(scrollId, ScrollAxes.Horizontal, new Box { Gap = 0f, AlignY = Align.Start, Padding = RoomForBar(scrollId) }))
             // Fit, not a row's or column's default Grow, which squeezes the columns into the view rather than scrolling.
-            using (ui.Row(new Box { Width = Sizing.Fit(), Gap = 0f, BorderColor = theme.Border, BorderWidth = theme.BorderWidth }))
+            // Padded by the border so the header's fill doesn't cover it.
+            using (ui.Row(new Box
+            {
+                Width = Sizing.Fit(),
+                Gap = 0f,
+                Padding = new Spacing(theme.BorderWidth),
+                BorderColor = theme.Border,
+                BorderWidth = theme.BorderWidth,
+            }))
             {
                 for (var column = 0; column < table.Columns.Count; column++)
                 {
+                    if (column > 0)
+                        ui.Leaf(new Box { Width = theme.BorderWidth, Height = Sizing.Grow(), Background = theme.Border });
                     var align = AlignOf(table.Columns[column]);
                     using (ui.Column(new Box { Width = Sizing.Fit(), Gap = 0f }))
                     {
                         Cell(CellOf(table.Header, column), align, theme.Surface);
                         foreach (var row in table.Rows)
+                        {
+                            ui.Leaf(new Box { Width = Sizing.Grow(), Height = theme.BorderWidth, Background = theme.Border });
                             Cell(CellOf(row, column), align, 0u);
+                        }
                     }
                 }
             }
