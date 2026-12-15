@@ -206,6 +206,30 @@ public sealed class TitleBarTests
     }
 
     [Fact]
+    public void A_title_bar_that_drags_where_empty_moves_the_window_from_its_gaps_and_text_but_not_from_what_has_an_id()
+    {
+        var frames = InTitleBar(ui =>
+        {
+            using (ui.TitleBar("bar", new Box { Background = Background, Height = Sizing.Fixed(40f), Gap = 0f, AlignY = Align.Center },
+                       dragsWhereEmpty: true))
+            {
+                ui.Leaf(ui.GetId("button"), new Box { Width = 60f, Height = 20f });
+                using (ui.Row(new Box { Width = 100f, Height = 20f }))
+                    ui.Text("crumbs");
+            }
+        });
+        frames.CaptionButtons = null;
+
+        frames.Frame(2);
+
+        Assert.Single(frames.TitleBarDragAreas);
+        Assert.False(frames.TitleBarReaches(new PointF(30f, 20f)));
+        Assert.True(frames.TitleBarReaches(new PointF(30f, 4f)));
+        Assert.True(frames.TitleBarReaches(new PointF(90f, 20f)));
+        Assert.True(frames.TitleBarReaches(new PointF(300f, 20f)));
+    }
+
+    [Fact]
     public void Until_the_caption_buttons_are_known_a_title_bar_is_as_tall_as_a_menu_bar_and_spans_the_window()
     {
         var frames = InTitleBar(TitleBarWithMenus);

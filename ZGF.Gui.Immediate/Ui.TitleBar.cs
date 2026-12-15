@@ -41,7 +41,7 @@ public abstract partial class Ui
     /// title bar gets its own strip again.</summary>
     internal uint? TitleBarBackground { get; private set; }
 
-    public Scope TitleBar(string id, Box box = default) => TitleBar(GetId(id), box);
+    public Scope TitleBar(string id, Box box = default, bool dragsWhereEmpty = false) => TitleBar(GetId(id), box, dragsWhereEmpty);
 
     /// <summary>A row in the window's native title bar, as tall as it unless <paramref name="box"/> sizes
     /// it taller, the caption buttons then keeping to its top, that leaves the room of the platform's
@@ -49,10 +49,14 @@ public abstract partial class Ui
     /// title bar should hold it, while <see cref="CanDrawTitleBar"/>: the window's content reaches under
     /// its title bar while one is recorded. The caption buttons are drawn on its background, over the
     /// window's where that is see-through. Mark where it
-    /// moves the window with <see cref="TitleBarDragArea(int, Box)"/>.</summary>
-    public Scope TitleBar(int id, Box box = default)
+    /// moves the window with <see cref="TitleBarDragArea(int, Box)"/>, or, <paramref name="dragsWhereEmpty"/>, let it move the
+    /// window wherever nothing recorded with an id is over it, as the gaps around and between its text and its buttons,
+    /// the way a native title bar's empty room does.</summary>
+    public Scope TitleBar(int id, Box box = default, bool dragsWhereEmpty = false)
     {
         TitleBarBackground = OverWindow(box.Background ?? WindowBackground);
+        if (dragsWhereEmpty)
+            _titleBarDragAreas.Add(id);
         var padding = box.Padding ?? default;
         return Row(id, box with
         {
